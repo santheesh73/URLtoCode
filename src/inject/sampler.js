@@ -101,6 +101,8 @@
         marks.push({ name, y: y ?? 0, from, to: now() });
       };
       await mark('load', null, 700, 6000);
+      // Page scripts may start moving things long before this function is called.
+      marks[0].from = 0;
       // Whatever still changes after that is a loop. Loops must not hold up the scroll script.
       // The window is shorter than the quiet time above, so a movement that has just ended is never taken for a loop.
       const recent = now() - 650;

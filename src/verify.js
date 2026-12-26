@@ -27,7 +27,7 @@ async function observe(browser, viewport, url, { script, sample, options, only }
     if (only) {
       await context.route((u) => u.origin !== only && /^(https?|wss?):$/.test(u.protocol), (route) => { foreign.add(new URL(route.request().url()).host); return route.abort(); });
     }
-    if (sample) await context.addInitScript(`${inject('sampler')};window === window.top && document.addEventListener('DOMContentLoaded', () => window.__sampler.start());`);
+    if (sample) await context.addInitScript(`${inject('sampler')};window === window.top && window.__sampler.start();`);
     else await context.addInitScript(inject('sampler'));
     const page = await context.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
@@ -115,6 +115,8 @@ function movements(prop, s, { from, to }) {
     times[0] = times[1] - FRAME;
     // Libraries round differently, so a long tail of invisible changes (under 0.3% of the way) says nothing about timing.
     const range = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c])) - Math.min(...rows.map((r) => r[c])));
+    // A wobble that stays inside the tolerance of the resting checks cannot be seen.
+    if (range.every((r, c) => r <= TOLERANCE[prop](c))) return null;
     const still = (r, end) => r.every((v, c) => Math.abs(v - end[c]) <= range[c] * 0.003 + 1e-9);
     let first = 0;
     let last = rows.length - 1;
