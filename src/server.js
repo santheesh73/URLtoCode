@@ -168,10 +168,16 @@ export async function startServer(config = configFrom()) {
       if (job && job.status !== 'done') return json(409, { error: 'This run has not finished.' });
       const download = /^download\/(mirror|rebuild|all)$/.exec(rest);
       if (download) {
-        const folder = insideRoot(config.out, download[1] === 'all' ? id : `${id}/${download[1]}`);
+        res.setHeader('content-disposition', `attachment; filename="twinframe-${id}-${download[1]}.zip"`);
+        if (download[1] === 'all') {
+          const file = insideRoot(config.out, `${id}.zip`);
+          const info = await stat(file).catch(() => null);
+          return info ? await sendFile(req, res, file, info.size) : json(404, { error: 'This run has no zip.' });
+        }
+        const folder = insideRoot(config.out, `${id}/${download[1]}`);
         if (!(await stat(folder).catch(() => null))?.isDirectory()) return json(404, { error: 'This build does not exist.' });
         const zip = await zipFolder(folder, `${download[1]}/`);
-        return res.writeHead(200, { 'content-type': 'application/zip', 'content-length': zip.length, 'content-disposition': `attachment; filename="twinframe-${id}-${download[1]}.zip"` }).end(Buffer.from(zip.buffer, zip.byteOffset, zip.length));
+        return res.writeHead(200, { 'content-type': 'application/zip', 'content-length': zip.length}).end(Buffer.from(zip.buffer, zip.byteOffset, zip.length));
       }
       // Only report data is served here. Copied pages never run on this origin.
       if (/^(report\.json|shots\/\d+\/[a-z-]+\.png)$/.test(rest)) {

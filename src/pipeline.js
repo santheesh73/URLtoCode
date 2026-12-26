@@ -69,8 +69,17 @@ export async function recreate(input, options = {}, log = () => {}) {
     if (builds.includes('mirror')) { log('Writing the mirror'); await buildMirror(store, pages, path.join(dir, 'mirror')); }
     if (builds.includes('rebuild')) { log('Writing the rebuild'); await buildRebuild(store, pages, path.join(dir, 'rebuild')); }
 
-    const checks = o.verify ? await verify(session, { store, pages, builds, dir, options: o, log }) : null;
-    const report = await buildReport({ dir, input: url, store, pages, builds, checks, options: o, seconds: Math.round((Date.now() - started) / 1000) });
+    let checks = null;
+    let problem = null;
+    if (o.verify) {
+      try {
+        checks = await verify(session, { store, pages, builds, dir, options: o, log });
+      } catch (error) {
+        if (o.signal?.aborted) throw error;
+        problem = `The copy was written but could not be checked, so it has no score. ${error.message.split('\n')[0]}`;
+      }
+    }
+    const report = await buildReport({ dir, input: url, store, pages, builds, checks, problem, options: o, seconds: Math.round((Date.now() - started) / 1000) });
     log('Packing the zip');
     const zip = `${dir}.zip`;
     await writeFile(zip, await zipFolder(dir, `${name}/`));

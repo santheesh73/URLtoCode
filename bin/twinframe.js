@@ -43,6 +43,7 @@ try {
   }, (message) => console.error(`  ${message}`));
   console.log(`\n${scoreTable(report)}\n`);
   for (const page of report.pages) for (const note of [...page.warnings, ...page.notes]) console.log(`Note: ${note}`);
+  if (report.problem) process.exitCode = 1;
   console.log(`Folder: ${dir}\nZip:    ${zip}\nReport: ${dir}/report.html`);
   for (const build of report.builds) console.log(`Run the ${build}: node ${dir}/${build}/serve.mjs`);
 } catch (error) {

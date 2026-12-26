@@ -15,8 +15,8 @@ export function h(tag, props = {}, ...children) {
 const show = (v) => (v === null || v === undefined ? 'not measured' : `${v.toFixed(2)}%`);
 const select = (label, entries, onchange) => h('label', {}, label, h('select', { onchange }, entries.map(([value, text]) => h('option', { value }, text))));
 
-function scores(page) {
-  if (!page.scores) return h('section', { class: 'block' }, h('h3', {}, 'Scores'), h('p', {}, 'This run skipped the comparison, so there is no score.'));
+function scores(page, problem) {
+  if (!page.scores) return h('section', { class: 'block' }, h('h3', {}, 'Scores'), h('p', {}, problem ?? 'This run skipped the comparison, so there is no score.'));
   const sizes = Object.keys(SIZES);
   return h('section', { class: 'block' },
     h('h3', {}, 'Scores'),
@@ -139,7 +139,7 @@ export function renderReport(root, report, { base = '', actions = null } = {}) {
       h('header', { class: 'report-head' }, h('h2', {}, page.title || page.url), h('p', {}, h('a', { href: page.url, rel: 'noreferrer' }, page.url)),
         h('p', {}, `Copied ${new Date(report.created).toLocaleString()} in ${report.seconds} s. ${report.files} files.`), actions),
       report.pages.length > 1 ? h('div', { class: 'controls' }, (() => { const s = select('Page', report.pages.map((p, i) => [i, p.url]), (e) => draw(Number(e.target.value))); s.querySelector('select').value = index; return s; })()) : null,
-      scores(page), comparison(page, base), motion(page), mismatches(page), remarks(page),
+      scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), remarks(page),
     ].filter(Boolean));
   };
   draw(0);

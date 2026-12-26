@@ -99,6 +99,10 @@ export class Store {
     if (this.#paths.has(key)) return this.#paths.get(key);
     if (!this.entries.has(key)) return localPath(key, '', this.origin);
     let candidate = localPath(key, this.entries.get(key).mime, this.origin);
+    // A folder cannot share its name with a file, so "/x.js/y" beside "/x.js" goes into "x.js_".
+    const segments = candidate.split('/');
+    for (let i = 1; i < segments.length; i++) while (this.#taken.has(segments.slice(0, i).join('/').toLowerCase())) segments[i - 1] += '_';
+    candidate = segments.join('/');
     if (this.#conflicts(candidate)) {
       const ext = path.posix.extname(candidate);
       candidate = `${candidate.slice(0, candidate.length - ext.length)}.${hash(key)}${ext}`;
@@ -112,9 +116,7 @@ export class Store {
 
   #conflicts(candidate) {
     const lower = candidate.toLowerCase();
-    if (this.#taken.has(lower) || this.#dirs.has(lower)) return true;
-    for (let dir = path.posix.dirname(lower); dir !== '.'; dir = path.posix.dirname(dir)) if (this.#taken.has(dir)) return true;
-    return false;
+    return this.#taken.has(lower) || this.#dirs.has(lower);
   }
 
   /** Files are given paths in capture order, so the first query-string variant keeps the plain name. */

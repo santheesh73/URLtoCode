@@ -87,7 +87,7 @@ export function scoreTable(report) {
   const cell = (v) => (v === null || v === undefined ? 'n/a' : v.toFixed(2) + '%').padStart(9);
   for (const page of report.pages) {
     if (report.pages.length > 1) lines.push('', page.url);
-    if (!page.scores) { lines.push('Not verified: --no-verify was used, so there is no score.'); continue; }
+    if (!page.scores) { lines.push(report.problem ?? 'Not verified: --no-verify was used, so there is no score.'); continue; }
     lines.push(`${'build'.padEnd(22)}${['desktop', 'tablet', 'mobile'].map((v) => v.padStart(20)).join('')}`);
     lines.push(`${''.padEnd(22)}${'   pixels   motion'.padStart(20).repeat(3)}`);
     for (const [build, sizes] of Object.entries(page.scores)) {
@@ -99,9 +99,9 @@ export function scoreTable(report) {
 
 const asset = (name) => readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8');
 
-export async function buildReport({ dir, input, store, pages, builds, checks, options, seconds }) {
+export async function buildReport({ dir, input, store, pages, builds, checks, problem, options, seconds }) {
   const report = {
-    tool: 'TwinFrame', url: input, created: new Date().toISOString(), seconds, builds, files: store.entries.size,
+    tool: 'TwinFrame', url: input, created: new Date().toISOString(), seconds, problem, builds, files: store.entries.size,
     options: { mode: options.mode, pages: options.pages, fast: options.fast, verify: options.verify, baseline: options.baseline },
     pages: pages.map((page, i) => {
       const check = checks?.[i];

@@ -39,10 +39,12 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 .runs .state { color: var(--soft); font-size: .875rem; }
 .runs .failed { color: #9c2410; }
 .main { background: var(--sheet); padding: clamp(16px, 2.6vw, 36px); min-height: 60vh; min-width: 0; }
+main:focus { outline: none; }
+#past { margin-bottom: 12px; }
 .blank { max-width: 56ch; display: grid; gap: 12px; }
 .log { margin: 16px 0 0; padding: 0 0 0 1.4em; color: var(--soft); max-height: 50vh; overflow: auto; }
 .log li:last-child { color: var(--ink); font-weight: 600; }
-.running { height: 4px; margin-top: 14px; background: linear-gradient(90deg, var(--original) 50%, var(--copy) 50%); background-size: 200% 100%; animation: pass 2.4s linear infinite; }
+.bar { height: 4px; margin-top: 14px; background: linear-gradient(90deg, var(--original) 50%, var(--copy) 50%); background-size: 200% 100%; animation: pass 2.4s linear infinite; }
 @keyframes pass { to { background-position: -200% 0; } }
 
 .report { display: grid; gap: 40px; min-width: 0; }
@@ -89,6 +91,9 @@ thead th { font-weight: 600; color: var(--soft); }
   .desk { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .main { margin: 0 -16px; }
 }
+@media (max-width: 480px) {
+  .scores td, .scores th { font-size: .9375rem; white-space: normal; padding-right: 8px; }
+}
 @media (max-width: 640px) {
   .motion thead { display: none; }
   .motion table, .motion tbody, .motion tr, .motion td { display: block; min-width: 0 !important; }
@@ -96,4 +101,4 @@ thead th { font-weight: 600; color: var(--soft); }
   .motion td { border: 0; padding: 0; grid-column: 1; }
   .motion td.curve { grid-column: 2; grid-row: 1 / span 4; }
 }
-@media (prefers-reduced-motion: reduce) { .running { animation: none; background-size: 100% 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar { animation: none; background-size: 100% 100%; } }

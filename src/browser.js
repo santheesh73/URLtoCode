@@ -56,7 +56,7 @@ export async function open(page, url, timeout = 45000) {
   const title = await page.title();
   if (response.headers()['x-twinframe-refused']) throw new UserError(await response.text());
   if (BOT_TITLE.test(title.trim())) throw new UserError(`The site shows a bot check ("${title.trim()}"). TwinFrame does not bypass bot protection.`);
-  if (status >= 400) throw new UserError(`The page answered HTTP ${status}${title ? ` ("${title}")` : ''}. Nothing was copied.`);
+  if (status >= 400) throw new UserError(`The page answered HTTP ${status}${title ? ` ("${title}")` : ''}.`);
   if (!/html/.test(response.headers()['content-type'] || 'text/html')) throw new UserError(`The URL is not a web page (${response.headers()['content-type']}).`);
   // A stuck third-party request must not block the copy, so "load" is only waited for, not required.
   await page.waitForLoadState('load', { timeout: Math.min(timeout, 20000) }).catch(() => {});

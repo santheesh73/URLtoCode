@@ -102,7 +102,8 @@
       };
       await mark('load', null, 700, 6000);
       // Whatever still changes after that is a loop. Loops must not hold up the scroll script.
-      const recent = now() - 900;
+      // The window is shorter than the quiet time above, so a movement that has just ended is never taken for a loop.
+      const recent = now() - 650;
       for (const { series } of watched.values()) for (const s of series) if (s.t.filter((t) => t > recent).length > 12) loops.add(s);
       for (const y of down) await mark(`scroll to ${y}`, y, 260, 3500);
       for (const y of up) await mark(`back to ${y}`, y, 260, 3500);

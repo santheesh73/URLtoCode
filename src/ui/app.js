@@ -70,7 +70,7 @@ function retry(run) {
 
 function showProgress(run) {
   const log = h('ol', { class: 'log', role: 'log', 'aria-label': 'Progress' });
-  const bar = h('div', { class: 'running' });
+  const bar = h('div', { class: 'bar' });
   const title = h('h2', {}, run.status === 'queued' ? 'Waiting for another run to finish' : 'Copying the page');
   main.replaceChildren(h('div', {}, title, h('p', {}, run.url), h('p', {}, 'Most pages take one to four minutes. You can leave this page. The run continues.'), bar, log));
   events = new EventSource(`/api/runs/${run.id}/events`);
