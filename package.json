@@ -1,0 +1,33 @@
+{
+  "name": "twinframe",
+  "version": "0.1.0",
+  "description": "Recreate a web page from its URL, motion included, and measure how close the copy is.",
+  "type": "module",
+  "bin": {
+    "twinframe": "bin/twinframe.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "fflate": "0.8.4",
+    "pixelmatch": "8.0.0",
+    "playwright": "1.63.0",
+    "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "aos": "2.3.4",
+    "esbuild": "0.28.2",
+    "gsap": "3.15.1",
+    "motion": "15.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

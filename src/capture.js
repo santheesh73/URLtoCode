@@ -1,0 +1,229 @@
+import * as cheerio from 'cheerio';
+import { VIEWPORTS, inject, newContext, open } from './browser.js';
+import { UserError, isTracker } from './net.js';
+import { absolute, cssRefs, eachResource, moduleRefs, parseSrcset } from './rewrite.js';
+import { decodeText, isCss, isHtml, isJs, stripHash } from './store.js';
+
+const MAX_BYTES = 60 * 1024 * 1024;
+const MAX_FILES = 600;
+
+/** Saves everything the browser downloads. `drain()` waits until all bodies are read. */
+function recordAssets(context, store) {
+  const pending = new Set();
+  const track = (promise) => { const p = promise.catch(() => {}).finally(() => pending.delete(p)); pending.add(p); };
+  context.on('response', (response) => {
+    const request = response.request();
+    const url = response.url();
+    if (!/^https?:/.test(url)) return;
+    const status = response.status();
+    const headers = response.headers();
+    if (status >= 300 && status < 400 && headers.location) {
+      try { store.redirects.set(stripHash(url), new URL(headers.location, url).href); } catch { /* bad Location header */ }
+      return;
+    }
+    if (Number(headers['content-length']) > MAX_BYTES) return;
+    const type = headers['content-type'] || '';
+    if (request.method() === 'GET' && status === 200) {
+      track(response.body().then((body) => {
+        if (body.length > MAX_BYTES) return;
+        store.add(url, body, type);
+        if (request.resourceType() === 'document') store.get(url).document = true;
+      }));
+    } else if (request.method() === 'POST' && status >= 200 && status < 300 && /^(fetch|xhr)$/.test(request.resourceType())) {
+      track(response.body().then((body) => { if (body.length <= MAX_BYTES) store.addPost(url, request.postData(), body, type, status); }));
+    }
+  });
+  return { drain: async () => { while (pending.size) await Promise.all([...pending]); } };
+}
+
+async function snapshotFrames(page, warnings) {
+  const script = inject('snapshot');
+  const outer = await page.$$('iframe');
+  for (const [i, handle] of outer.entries()) await handle.evaluate((el, n) => el.setAttribute('data-frame', n), i);
+  const main = await page.evaluate(script);
+  const frames = [];
+  for (const handle of outer) {
+    const frame = await handle.contentFrame().catch(() => null);
+    const taken = frame && await Promise.race([frame.evaluate(script).catch(() => null), new Promise((r) => { setTimeout(r, 5000, null); })]);
+    frames.push(taken ? { ...taken, url: frame.url() } : null);
+    if (!taken) warnings.push('An iframe could not be read and is empty in the rebuild.');
+  }
+  warnings.push(...main.warnings);
+  return { ...main, frames };
+}
+
+async function hover(page, tf) {
+  const total = await page.evaluate(() => window.__twinframe.hoverTargets());
+  for (let i = 0; i < total; i++) {
+    await page.mouse.move(1, 1);
+    const spot = await page.evaluate((n) => window.__twinframe.aim(n), i);
+    if (!spot) continue;
+    await tf('hoverPhase', 'hover-in', i);
+    await page.mouse.move(spot.x, spot.y);
+    await tf('hoverSettled');
+    await tf('hoverPhase', 'hover-out', i);
+    await page.mouse.move(1, 1);
+    await tf('hoverSettled');
+  }
+}
+
+/** Loads the page at one size, records its motion if asked, and returns the finished DOM. */
+async function visit(browser, viewport, url, store, { analyse, motion, options, log }) {
+  const context = await newContext(browser, viewport, options);
+  const warnings = [];
+  try {
+    const assets = recordAssets(context, store);
+    await context.addInitScript(inject('recorder'));
+    const page = await context.newPage();
+    page.on('dialog', (d) => d.dismiss().catch(() => {}));
+    await open(page, url, options.timeout);
+    const finalUrl = page.url();
+    const tf = (name, ...args) => page.evaluate(([n, a]) => window.__twinframe[n](...a), [name, args]);
+
+    log(`${viewport}: recording page load`);
+    await tf('load');
+    await tf('idle');
+    log(`${viewport}: scrolling`);
+    await tf('down');
+    await tf('up');
+    let recording = null;
+    if (motion) {
+      const early = await tf('log');
+      const toggles = analyse.toggles(early);
+      if (toggles.length) {
+        const found = await tf('bisect', toggles.map(({ id, attr, name, from, to }) => ({ id, attr, name, from, to })));
+        toggles.forEach((t, i) => { t.at = found[i]; });
+      }
+      if (viewport === 'desktop') {
+        log(`${viewport}: trying hover effects`);
+        await hover(page, tf);
+      }
+      await tf('rest');
+      recording = await tf('log');
+      recording.toggles = toggles;
+      recording.els = await tf('describe', analyse.properties(recording));
+      if (recording.truncated) warnings.push(`${viewport}: the page changes so much that the motion log was cut short.`);
+    } else {
+      await tf('rest');
+    }
+    if (page.url() !== finalUrl && new URL(page.url()).origin !== new URL(finalUrl).origin) throw new UserError('The page navigated away while it was being recorded.');
+    const snapshot = await snapshotFrames(page, warnings);
+    await assets.drain();
+
+    if (recording) {
+      const probes = analyse.probes(recording);
+      if (probes.length) {
+        log(`${viewport}: locating scroll triggers`);
+        const second = await context.newPage();
+        await open(second, url, options.timeout);
+        await second.evaluate(() => window.__twinframe.load());
+        recording.triggers = await second.evaluate((list) => window.__twinframe.creep(list), probes);
+        await assets.drain();
+      }
+    }
+    return { finalUrl, snapshot, recording, warnings };
+  } finally {
+    await context.close();
+  }
+}
+
+/** Downloads files that the page mentions but this browser never asked for. */
+async function fillGaps(browser, store, roots, options) {
+  const context = await newContext(browser, 'desktop', options);
+  const queue = [];
+  const seen = new Set();
+  const want = (url, referer) => {
+    const key = stripHash(url);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const entry = store.get(key);
+    if (entry) scan(entry);
+    else if (!isTracker(key)) queue.push({ url: key, referer });
+  };
+  const scanHtml = (html, base) => {
+    const $ = cheerio.load(html, { scriptingEnabled: true });
+    const declared = $('base[href]').attr('href');
+    const from = declared ? new URL(declared, base).href : base;
+    eachResource($, (el, attr, kind) => {
+      const value = el.attribs[attr];
+      if (kind === 'css') for (const ref of cssRefs(value, from)) want(ref, base);
+      else for (const ref of kind === 'srcset' ? parseSrcset(value).map((c) => c.url) : [value]) {
+        const abs = absolute(ref, from);
+        if (abs && el.name !== 'iframe') want(abs, base);
+      }
+    });
+    $('style').each((_, el) => { for (const ref of cssRefs($(el).text(), $(el).attr('data-from') || from)) want(ref, base); });
+  };
+  const scanned = new Set();
+  function scan(entry) {
+    if (scanned.has(entry)) return;
+    scanned.add(entry);
+    if (isCss(entry.mime)) for (const ref of cssRefs(decodeText(entry), entry.url)) want(ref, entry.url);
+    else if (isHtml(entry.mime) && entry.document) scanHtml(decodeText(entry), entry.url);
+    else if (isJs(entry.mime)) {
+      const source = decodeText(entry);
+      if (/\b(import|export)\b/.test(source)) for (const ref of moduleRefs(source, entry.url)) if (/\.m?js(\?|$)/.test(ref)) want(ref, entry.url);
+    }
+  }
+  try {
+    for (const entry of [...store.entries.values()]) scan(entry);
+    for (const { html, base } of roots) scanHtml(html, base);
+    let fetched = 0;
+    const worker = async () => {
+      while (queue.length && fetched < MAX_FILES) {
+        const { url, referer } = queue.shift();
+        fetched++;
+        const response = await context.request.get(url, { headers: { referer }, timeout: 20000 }).catch(() => null);
+        if (response?.status() !== 200 || Number(response.headers()['content-length']) > MAX_BYTES) continue;
+        const body = await response.body().catch(() => null);
+        if (!body || body.length > MAX_BYTES) continue;
+        const final = stripHash(response.url());
+        if (final !== url) store.redirects.set(url, final);
+        store.add(final, body, response.headers()['content-type'] || '');
+        scan(store.get(final));
+      }
+    };
+    while (queue.length && fetched < MAX_FILES) await Promise.all(Array.from({ length: 8 }, worker));
+    return queue.length;
+  } finally {
+    await context.close();
+  }
+}
+
+/** Captures one page at all sizes into the shared store. */
+export async function capturePage(browser, url, store, { analyse, options, log }) {
+  const warnings = [];
+  const sizes = Object.keys(VIEWPORTS);
+  // Side by side, because most of the time goes into waiting for the page.
+  const settled = await Promise.allSettled(sizes.map((viewport) => {
+    const motion = options.mode !== 'mirror' && (viewport === 'desktop' || !options.fast);
+    return visit(browser, viewport, url, store, { analyse, motion, options, log });
+  }));
+  for (const result of settled) if (result.status === 'rejected') throw result.reason;
+  const views = Object.fromEntries(sizes.map((viewport, i) => [viewport, settled[i].value]));
+  const target = views.desktop.finalUrl;
+  for (const [viewport, view] of Object.entries(views)) {
+    if (new URL(view.finalUrl).pathname !== new URL(target).pathname) warnings.push(`${viewport}: the site sent this size to a different address (${view.finalUrl}).`);
+    warnings.push(...view.warnings);
+  }
+  log('downloading files that were referenced but not loaded');
+  const roots = Object.values(views).flatMap(({ snapshot }) => [snapshot, ...snapshot.frames.filter(Boolean)]).map(({ html, base }) => ({ html, base }));
+  const left = await fillGaps(browser, store, roots, options);
+  if (left) warnings.push(`${left} more referenced files were skipped because the limit of ${MAX_FILES} was reached.`);
+  return { url, finalUrl: stripHash(target), origin: new URL(target).origin, title: views.desktop.snapshot.title, views, warnings };
+}
+
+const NO_CRAWL = /\/(log-?(in|out)|sign-?(in|out|up)|register|account|auth|cart|basket|checkout|payment|wp-admin|admin)\b/i;
+
+export function crawlLinks(capture) {
+  const $ = cheerio.load(capture.views.desktop.snapshot.html);
+  const found = new Set();
+  $('a[href]').each((_, el) => {
+    const abs = absolute(el.attribs.href, capture.views.desktop.snapshot.base);
+    if (!abs) return;
+    const u = new URL(abs);
+    if (u.origin === capture.origin && !NO_CRAWL.test(u.pathname) && !/\.(pdf|zip|png|jpe?g|gif|svg|webp|mp4|mp3|docx?|xlsx?|dmg|exe)$/i.test(u.pathname)) found.add(stripHash(abs));
+  });
+  found.delete(capture.finalUrl);
+  return [...found];
+}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marrow &amp; Pine, joinery</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="img-src * data: 'self'">
+<link rel="preconnect" href="%CDN%">
+<link rel="stylesheet" href="%CDN%/theme.css">
+<link rel="stylesheet" href="%CDN%/aos.css">
+<link rel="stylesheet" href="style.css">
+<style id="dynamic"></style>
+<script type="importmap">{"imports":{"label":"%CDN%/lib/label.js"}}</script>
+</head>
+<body>
+<header><h1>Marrow &amp; Pine</h1><p class="tag">Tables, shelves and the odd boat.</p><span class="cdn-badge"></span></header>
+<main>
+  <section class="gallery">
+    <img src="/img/photo?w=320&amp;tone=1" width="320" height="192" alt="Workbench">
+    <img src="/img/photo?w=320&amp;tone=2" width="320" height="192" alt="Shelving">
+    <img srcset="/img/photo?w=320&amp;tone=3 320w, /img/photo?w=640&amp;tone=3 640w" sizes="320px" src="/img/photo?w=320&amp;tone=3" width="320" height="192" alt="Boat">
+  </section>
+  <section class="io"><h2 class="reveal">Cut by hand</h2><p class="reveal slow">Each joint is marked with a knife, not a pencil.</p></section>
+  <section class="aos-row">
+    <div class="tile" data-aos="fade-up">Oak</div>
+    <div class="tile" data-aos="fade-up" data-aos-delay="100">Ash</div>
+    <div class="tile" data-aos="zoom-in">Elm</div>
+  </section>
+  <section><h2>Grain pattern</h2><canvas id="grain" width="600" height="160"></canvas></section>
+  <section><h2>From the shop</h2><quote-card></quote-card><p id="score">...</p><p id="module">...</p><p class="inserted">Styled by a rule added from a script.</p></section>
+  <section><h2>Order book</h2><div class="swatch" id="swatch">Hover me</div>
+    <form action="/login" method="post"><label>Email <input type="email" name="email" value="you@example.com"></label><label>Password <input type="password" name="password"></label><label>Card <input name="card-number" autocomplete="cc-number"></label><button>Sign in</button></form>
+  </section>
+</main>
+<footer>Marrow &amp; Pine, Unit 4</footer>
+<script src="%CDN%/aos.js"></script>
+<script src="main.js"></script>
+<script type="module">import { label } from "label"; document.getElementById('module').textContent = label;</script>
+</body>
+</html>
