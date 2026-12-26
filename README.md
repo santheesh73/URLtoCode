@@ -102,6 +102,7 @@ What the motion check allows: two movements may be one screen frame apart, becau
 - Both builds block typing into password, card and one-time-code fields, and cancel form submissions. There is no option to turn this off.
 - Both builds carry a content security policy that allows only their own files, and `noindex`.
 - TwinFrame never tries to get past bot protection. It stops and says so.
+- `npm audit` reports known weaknesses in the parsers that cheerio 1.2.0, the latest version, depends on. A hostile page can use them to slow down or crash a run. In the server that also stops the other runs, so keep a hosted copy behind a restart policy.
 
 ## Known limits
 
@@ -122,4 +123,4 @@ What the motion check allows: two movements may be one screen frame apart, becau
 npm test
 ```
 
-The tests copy three local sites (GSAP, plain CSS with AOS, and Motion for React) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Expect about six minutes.
+The tests copy three local sites (GSAP, plain CSS with AOS, and Motion for React) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Expect about nine minutes.

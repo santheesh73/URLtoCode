@@ -211,7 +211,7 @@ export async function startServer(config = configFrom()) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = configFrom();
   const app = await startServer(config);
-  console.log(`TwinFrame is running at http://${config.host}:${app.port}`);
   let stopping = false;
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (stopping) process.exit(1); stopping = true; await app.close(); process.exit(0); });
+  console.log(`TwinFrame is running at http://${config.host}:${app.port}`);
 }
