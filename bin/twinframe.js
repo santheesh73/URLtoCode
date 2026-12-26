@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { recreate } from '../src/pipeline.js';
+import { scoreTable } from '../src/report.js';
+
+const HELP = `Usage: twinframe <url> [options]
+
+  --mode both|mirror|rebuild   what to build (default: both)
+  --pages N                    also copy up to N-1 linked pages of the same site (default: 1)
+  --out DIR                    output folder (default: twinframe-out)
+  --fast                       record and check motion on desktop only
+  --no-verify                  skip the comparison with the original
+  --no-baseline                skip comparing the original with itself
+  --headed                     show the browser
+  --channel NAME               use an installed browser, for example "chrome"
+  --user-agent TEXT            send this user agent
+  --timeout SECONDS            time limit for opening the page (default: 45)
+
+Set TWINFRAME_BLOCK_PRIVATE=1 to refuse private and local addresses.
+Copy only pages you own or have permission to copy.`;
+
+try {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      mode: { type: 'string', default: 'both' }, pages: { type: 'string', default: '1' }, out: { type: 'string', default: 'twinframe-out' }, fast: { type: 'boolean' },
+      'no-verify': { type: 'boolean' }, 'no-baseline': { type: 'boolean' }, headed: { type: 'boolean' }, channel: { type: 'string' }, 'user-agent': { type: 'string' },
+      timeout: { type: 'string', default: '45' }, help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help || positionals.length !== 1) {
+    console.log(HELP);
+    process.exit(values.help ? 0 : 2);
+  }
+  if (!['both', 'mirror', 'rebuild'].includes(values.mode)) throw new Error('--mode must be both, mirror or rebuild.');
+  const pages = Number(values.pages);
+  const timeout = Number(values.timeout) * 1000;
+  if (!Number.isInteger(pages) || pages < 1) throw new Error('--pages must be a whole number of at least 1.');
+  if (!(timeout > 0)) throw new Error('--timeout must be a number of seconds.');
+  const { dir, zip, report } = await recreate(positionals[0], {
+    mode: values.mode, pages, out: values.out, fast: values.fast ?? false, verify: !values['no-verify'], baseline: !values['no-baseline'], headed: values.headed ?? false,
+    channel: values.channel, userAgent: values['user-agent'], timeout, blockPrivate: process.env.TWINFRAME_BLOCK_PRIVATE === '1',
+  }, (message) => console.error(`  ${message}`));
+  console.log(`\n${scoreTable(report)}\n`);
+  for (const page of report.pages) for (const note of [...page.warnings, ...page.notes]) console.log(`Note: ${note}`);
+  console.log(`Folder: ${dir}\nZip:    ${zip}\nReport: ${dir}/report.html`);
+  for (const build of report.builds) console.log(`Run the ${build}: node ${dir}/${build}/serve.mjs`);
+} catch (error) {
+  console.error(`twinframe: ${error.message.split('\n')[0]}`);
+  if (process.env.DEBUG) console.error(error);
+  process.exitCode = 1;
+}

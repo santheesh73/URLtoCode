@@ -178,12 +178,12 @@ export async function buildRebuild(store, pages, root) {
       });
       $('link[rel~="preload"], link[rel~="modulepreload"], link[rel~="prefetch"], link[rel~="manifest"], script').remove();
       $('a[href^="javascript:" i]').attr('href', '#');
+      rewriteDocument($, { base: snapshot.base, link: need(at), page: pageLinks(store, pages, at) });
       for (const [i, data] of snapshot.stills.entries()) {
         const name = `_twin/still-${hash(data)}.png`;
         await write(name, Buffer.from(data.split(',')[1], 'base64'));
         $(`[data-still][style*="twin-still:${i}\\""]`).each((_, el) => { el.attribs.style = el.attribs.style.replace(`twin-still:${i}"`, `${relativeLink(at, name)}"`); delete el.attribs['data-still']; });
       }
-      rewriteDocument($, { base: snapshot.base, link: need(at), page: pageLinks(store, pages, at) });
       $('style').each((_, el) => { cssTexts.push($(el).text()); });
       return $;
     };

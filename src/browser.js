@@ -64,6 +64,7 @@ export async function open(page, url, timeout = 45000) {
 }
 
 export const MAX_SHOT = 15000;
+let lastShot = Promise.resolve();
 
 /** Full-page screenshot with every CSS or WAAPI animation at a defined point. */
 export async function screenshot(page) {
@@ -84,5 +85,12 @@ export async function screenshot(page) {
   });
   const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, innerHeight));
   const { width } = page.viewportSize();
-  return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: Math.min(height, MAX_SHOT) }, timeout: 60000 });
+  const shoot = () => page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: Math.min(height, MAX_SHOT) }, timeout: 20000 });
+  // Several full-page pictures at the same time can starve each other, so they are taken one by one.
+  const turn = lastShot.then(async () => {
+    await page.bringToFront();
+    return shoot().catch(shoot);
+  });
+  lastShot = turn.catch(() => {});
+  return turn;
 }

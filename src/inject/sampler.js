@@ -18,6 +18,7 @@
   let stale = true;
   let sampling = false;
   let lastChange = 0;
+  let calmFrames = 0;
   const loops = new Set();
   const now = () => document.timeline.currentTime ?? 0;
 
@@ -37,6 +38,7 @@
     if (!sampling) return;
     if (stale) collect();
     const t = now();
+    calmFrames++;
     for (const [el, { style, series }] of watched) {
       if (!el.isConnected) continue;
       for (let i = 0; i < PROPS.length; i++) {
@@ -47,7 +49,7 @@
         if (n && s.t[n - 1] === t) { s.v[n - 1] = v; continue; }
         s.t.push(t);
         s.v.push(v);
-        if (n && !loops.has(s)) lastChange = t;
+        if (n && !loops.has(s)) { lastChange = t; calmFrames = 0; }
       }
     }
     raf(sample);
@@ -55,8 +57,10 @@
   const sleep = (ms) => new Promise((r) => { timer(r, ms); });
   async function quiet(wait, cap) {
     const start = now();
+    calmFrames = 0;
     await sleep(wait);
-    while (now() - start < cap && now() - lastChange < wait) await sleep(30);
+    // Counting frames as well keeps a stalled page from passing as a finished one.
+    while (now() - start < cap && (now() - lastChange < wait || calmFrames < wait / 40)) await sleep(30);
   }
   const jump = (y) => window.scrollTo({ top: y, left: 0, behavior: 'instant' });
 

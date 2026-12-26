@@ -32,7 +32,10 @@ export async function recreate(input, options = {}, log = () => {}) {
   const started = Date.now();
   const session = await launch(o);
   const { browser } = session;
+  // Closing the browser makes every pending step fail, which ends the run.
+  o.signal?.addEventListener('abort', () => { session.close(); }, { once: true });
   try {
+    o.signal?.throwIfAborted();
     const store = new Store();
     const pages = [];
     const queue = [url];

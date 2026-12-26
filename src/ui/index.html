@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TwinFrame</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="masthead"><h1 class="name">TwinFrame</h1><p>Copies a web page with its motion and measures the copy against the original.</p></header>
+<div class="desk">
+  <div class="side">
+    <form class="new" id="new" novalidate>
+      <h2>New copy</h2>
+      <label>Page address <input type="text" name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://" aria-describedby="problem"></label>
+      <div class="pair">
+        <label>Build <select name="mode"><option value="both">Mirror and rebuild</option><option value="mirror">Mirror</option><option value="rebuild">Rebuild</option></select></label>
+        <label>Pages <input type="number" name="pages" min="1" max="5" value="1"></label>
+      </div>
+      <label class="tick"><input type="checkbox" name="fast"> Record motion on desktop only</label>
+      <label class="tick"><input type="checkbox" name="verify" checked> Compare with the original</label>
+      <p id="problem" class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">Copy page</button>
+      <p>Copy only pages you own or have permission to copy.</p>
+    </form>
+    <section aria-labelledby="past"><h2 id="past">Runs</h2><p id="empty" hidden>No runs yet. Enter an address to start one.</p><ul class="runs" id="runs"></ul></section>
+  </div>
+  <main class="main" id="main" tabindex="-1"></main>
+</div>
+</body>
+</html>
