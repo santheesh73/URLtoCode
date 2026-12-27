@@ -157,6 +157,21 @@ function mismatches(page) {
       h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, `${r.build}, ${r.size}`), h('td', { title: r.path }, r.element), h('td', {}, r.prop), h('td', {}, r.where), h('td', {}, r.original), h('td', {}, r.copy)))))) : null);
 }
 
+function repairs(repair, index) {
+  const rows = repair?.log.filter((e) => e.page === index) ?? [];
+  if (!repair) return null;
+  const kept = rows.filter((e) => e.kept).length;
+  const score = (v) => `${v.toFixed(4)}%`;
+  return h('section', { class: 'block' }, h('h3', {}, 'Repairs'),
+    h('p', {}, rows.length
+      ? `${kept} of ${rows.length} entries kept in ${repair.rounds} ${repair.rounds === 1 ? 'round' : 'rounds'}. The total is the mean of all pixel and motion scores of the copies. It went from ${score(repair.before)} to ${score(repair.after)}.`
+      : 'The comparison found nothing on this page that a repair could change.', repair.outside ? ` ${repair.outside} failed checks concern clicks, timers, text or iframes, which a repair cannot correct.` : ''),
+    rows.length ? h('div', { class: 'motion' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['Round', 'Element', 'Cause', 'Action', 'Total score', 'Result'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, rows.map((e) => h('tr', {}, h('td', {}, `Round ${e.round}`), h('td', { class: 'what' }, e.element, h('span', { class: 'change' }, e.size === 'all' ? 'all sizes' : e.size)), h('td', {}, e.cause), h('td', { class: 'trigger' }, e.action), h('td', {}, e.tried ? `${score(e.before)} to ${score(e.after)}` : ''),
+        h('td', {}, h('span', { class: e.kept ? 'mark' : null }, e.kept ? 'Kept' : e.tried ? 'Reverted' : 'Not tried'), e.reason ? h('span', { class: 'change' }, e.reason) : null)))))) : null);
+}
+
 function remarks(page) {
   const list = [...page.warnings, ...page.notes];
   for (const [size, c] of Object.entries(page.coverage ?? {})) {
@@ -175,7 +190,7 @@ export function renderReport(root, report, { base = '', actions = null } = {}) {
       h('header', { class: 'report-head' }, h('h2', {}, page.title || page.url), h('p', {}, h('a', { href: page.url, rel: 'noreferrer' }, page.url)),
         h('p', {}, `Copied ${new Date(report.created).toLocaleString()} in ${report.seconds} s. ${report.files} files.`), actions),
       report.pages.length > 1 ? h('div', { class: 'controls' }, (() => { const s = select('Page', report.pages.map((p, i) => [i, p.url]), (e) => draw(Number(e.target.value))); s.querySelector('select').value = index; return s; })()) : null,
-      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), remarks(page),
+      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), repairs(report.repair, index), remarks(page),
     ].filter(Boolean));
   };
   draw(0);

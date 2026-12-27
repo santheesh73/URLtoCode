@@ -50,3 +50,16 @@ Same table, clean clone, 74 of 74 tests passed.
 | | rebuild | 99.93 / 100 | 99.81 / 100 | 100 / 100 |
 
 An earlier run of this phase failed: the interact rebuild had 99.40 on tablet pixels, with 100 on motion. Phase 1 does not change the rebuild. The pictures were taken when the scroll script happened to end, up to a few hundred milliseconds apart, so a slideshow that turns every 1.5 seconds could be on another slide. Copies now pause at the age at which the original paused, which brings them within about 12 ms. No threshold or tolerance changed.
+
+## After phase 2, self-repair
+
+Same table, clean clone, 76 of 76 tests passed in 1880 s. The suite is longer because the repair tests load a copy about 30 times. Repair is off by default, so these scores are without it.
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | mirror | 99.99 / 100 | 99.99 / 100 | 99.99 / 100 |
+| | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | original vs. itself | 99.97 / 100 | 99.95 / 100 | 100 / 100 |
+| | mirror | 99.99 / 100 | 99.87 / 100 | 100 / 100 |
+| | rebuild | 99.94 / 100 | 99.72 / 100 | 100 / 100 |

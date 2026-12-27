@@ -21,7 +21,7 @@ One phase at a time. Each ends with the full test run, a comparison with BASELIN
    - Changed: `src/pipeline.js`, `src/report.js` (writes `motion.json` and `export/`), `bin/twinframe.js` (`--export`), `src/ui/report-view.js`, `src/ui/style.css`, `src/server.js` (download), README.
 2. **Self-repair**
    - New: `src/repair.js` (ranking, causes, one trial at a time), `test/repair.test.js`.
-   - Changed: `src/capture.js` and `src/inject/recorder.js` (record again around one element or scroll position), `src/motion.js` (refit one track), `src/build.js` (write a rebuild from changed tracks), `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `bin/twinframe.js`, README. `src/verify.js` is only called, not changed.
+   - Changed: `src/capture.js` and `src/inject/recorder.js` (record again around one element or scroll position), `src/motion.js` (keep the recorded frames instead of a curve), `src/store.js` (remember files that are missing), `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `bin/twinframe.js`, README. `src/verify.js` can reuse what it saw of the original, so an attempt does not load the live page again, and lists files a copy could not deliver. What it checks and tolerates stays the same.
 3. **MCP server**
    - New: `src/mcp.js`, `test/mcp.test.js`. Dependency: `@modelcontextprotocol/sdk`, pinned.
    - Changed: `bin/twinframe.js` (`mcp`), `src/worker.js` (progress for a second caller), README.

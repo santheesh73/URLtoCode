@@ -212,9 +212,9 @@ const sampledFrames = (shape) => {
 };
 
 /** Fits the runs of one element that began together. Falls back to one property at a time, then to samples. */
-function fitRuns(shapes, load) {
+function fitRuns(shapes, load, sampled) {
   const solve = (list) => {
-    if (list.some((s) => !s.samples)) return null;
+    if (sampled || list.some((s) => !s.samples)) return null;
     const samples = list.flatMap((s) => s.samples).sort((a, b) => a.t - b.t);
     let f = fit(samples);
     // While a page loads, long frames shift the clock of a tween that already runs. The steady part after them decides.
@@ -474,7 +474,7 @@ const unfinished = (recording) => {
 
 const PERCENTS = Array.from({ length: 25 }, (_, i) => i * 0.05);
 
-function analyse(recording, before = null) {
+function analyse(recording, before = null, sampled = false) {
   const votes = { before, now: new Map() };
   const { els, vh } = recording;
   const ready = recording.ready ?? 0;
@@ -603,7 +603,7 @@ function analyse(recording, before = null) {
   for (const buckets of grouped.values()) {
     for (const bucket of buckets) {
       const { id, phase, step, y } = bucket[0];
-      for (const m of fitRuns(bucket.map((r) => r.shape), isLoad(bucket[0]))) moves.push({ id, phase, step, y, t: Math.min(...bucket.map((r) => r.t)), ...m });
+      for (const m of fitRuns(bucket.map((r) => r.shape), isLoad(bucket[0]), sampled)) moves.push({ id, phase, step, y, t: Math.min(...bucket.map((r) => r.t)), ...m });
     }
   }
   const logged = new Map();
@@ -894,7 +894,7 @@ function analyse(recording, before = null) {
     }
   }
 
-  if (!before && votes.now.size) return analyse(recording, votes.now);
+  if (!before && votes.now.size) return analyse(recording, votes.now, sampled);
   return {
     init: [...init].filter(([id, s]) => alive(id) && (Object.keys(s.style).length || Object.keys(s.class).length)).map(([id, s]) => ({ id, ...s })),
     tracks, notes: [...new Set(notes)], native: summariseNative(recording), els, scroller: recording.scroller, max: recording.max, events: native,
@@ -937,4 +937,4 @@ function analyseViews(views) {
   for (const n of from.events) if (n.trigger.on === 'hover') to.events.push({ ...n, id: same(n.id), trigger: hover(n) });
 }
 
-export const motion = { properties, toggles, probes, unfinished, busy, analyseViews };
+export const motion = { analyse, properties, toggles, probes, unfinished, busy, analyseViews };

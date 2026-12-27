@@ -73,6 +73,7 @@ export class Store {
   #paths = new Map();
   #taken = new Map();
   #dirs = new Set();
+  wanted = new Map(); // local path -> address of a file that was asked for but never captured
   origin = null;
 
   add(url, body, contentType) {
@@ -83,6 +84,13 @@ export class Store {
   addPost(url, data, body, contentType, status) {
     const key = `${url}\n${data ?? ''}`;
     if (!this.posts.has(key)) this.posts.set(key, { url, data: data ?? '', body, contentType, status });
+  }
+
+  remove(url) {
+    const key = this.resolve(url);
+    this.entries.delete(key);
+    this.#taken.delete(this.#paths.get(key)?.toLowerCase());
+    this.#paths.delete(key);
   }
 
   resolve(url) {
@@ -97,7 +105,11 @@ export class Store {
   pathOf(url) {
     const key = this.resolve(url);
     if (this.#paths.has(key)) return this.#paths.get(key);
-    if (!this.entries.has(key)) return localPath(key, '', this.origin);
+    if (!this.entries.has(key)) {
+      const missing = localPath(key, '', this.origin);
+      this.wanted.set(missing, key);
+      return missing;
+    }
     let candidate = localPath(key, this.entries.get(key).mime, this.origin);
     // A folder cannot share its name with a file, so "/x.js/y" beside "/x.js" goes into "x.js_".
     const segments = candidate.split('/');

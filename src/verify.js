@@ -21,6 +21,7 @@ function limiter(max) {
 
 /** Loads a page, runs the scroll script and takes a full-page picture. */
 async function observe(browser, viewport, url, { script, targets, sample, options, only }) {
+  const missing = new Set();
   const context = await newContext(browser, viewport, { ...options, bypassCSP: !only });
   const foreign = new Set();
   try {
@@ -30,6 +31,7 @@ async function observe(browser, viewport, url, { script, targets, sample, option
     await context.addInitScript(`${inject('sampler')};window.__sampler.start();`);
     const page = await context.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
+    if (only) page.on('response', (r) => { if (r.status() === 404 && r.url().startsWith(only)) missing.add(decodeURIComponent(new URL(r.url()).pathname.slice(1))); });
     await open(page, url, options.timeout);
     const positions = script ?? await page.evaluate(() => window.__sampler.positions());
     await page.evaluate((p) => window.__sampler.run(p), positions);
@@ -46,7 +48,7 @@ async function observe(browser, viewport, url, { script, targets, sample, option
     const chosen = targets ?? (sample ? await page.evaluate(() => window.__sampler.targets()) : null);
     if (sample) await interact(context, page, viewport, chosen);
     const motion = await page.evaluate(() => window.__sampler.result());
-    return { positions, targets: chosen, motion: { ...motion, frames }, image, height, foreign: [...foreign] };
+    return { positions, targets: chosen, motion: { ...motion, frames }, image, height, foreign: [...foreign], missing: [...missing] };
   } finally {
     await context.close();
   }
@@ -231,7 +233,7 @@ export function compareMotion(original, copy) {
   let total = 0;
   const check = (ok, entry) => { total++; if (ok) passed++; else mismatches.push(entry()); };
   const summary = { rest: [0, 0], movement: [0, 0], loop: [0, 0] };
-  const count = (kind, ok, entry) => { summary[kind][1]++; if (ok) summary[kind][0]++; check(ok, entry); };
+  const count = (kind, ok, entry) => { summary[kind][1]++; if (ok) summary[kind][0]++; check(ok, () => ({ ...entry(), kind })); };
 
   for (const path_ of new Set([...Object.keys(original.elements), ...Object.keys(copy.elements)])) {
     const [a, b] = [original.elements[path_], copy.elements[path_]];
@@ -280,7 +282,7 @@ export function compareMotion(original, copy) {
         const [m, n] = [movements(prop, x, mark), movements(prop, y, other)];
         for (let k = 0; k < Math.max(m.length, n.length); k++) {
           const tell = (v) => (v ? `${Math.round(v.duration)} ms, ${v.from} to ${v.to}` : 'no movement');
-          if (!m[k] || !n[k]) { count('movement', false, () => ({ ...base, where: mark.name, original: tell(m[k]), copy: tell(n[k]) })); continue; }
+          if (!m[k] || !n[k]) { count('movement', false, () => ({ ...base, where: mark.name, original: tell(m[k]), copy: tell(n[k]), only: m[k] ? 'original' : 'copy' })); continue; }
           const slack = Math.max(50, m[k].duration * 0.1);
           // While a page loads, the first frames of a movement may never be painted. Then only the part both runs painted can be compared.
           const clipped = mark.name === 'load' && !sameValue(prop, m[k].from, n[k].from);
@@ -305,12 +307,14 @@ export function compareMotion(original, copy) {
     for (const kind of Object.keys(summary)) for (const k of [0, 1]) summary[kind][k] += inner.summary[kind][k];
     passed += inner.passed;
     total += inner.total;
-    mismatches.push(...inner.mismatches.map((m) => ({ ...m, element: `iframe ${i + 1}: ${m.element}` })));
+    mismatches.push(...inner.mismatches.map((m) => ({ ...m, element: `iframe ${i + 1}: ${m.element}`, frame: i })));
   });
-  return { score: total ? passed / total : null, passed, total, summary, mismatches, sampled: original.sampled, elements: original.total };
+  const areas = Object.fromEntries(mismatches.filter((m) => m.path && m.frame === undefined).map((m) => [m.path, (original.elements[m.path] ?? copy.elements[m.path])?.area ?? 0]));
+  return { score: total ? passed / total : null, passed, total, summary, mismatches, areas, sampled: original.sampled, elements: original.total };
 }
 
-export async function verify({ browser, guard }, { store, pages, builds, dir, options, log }) {
+/** With `originals` from an earlier call only the copies are loaded, and compared with what was seen of the original then. */
+export async function verify({ browser, guard }, { store, pages, builds, dir, options, log, originals = [] }) {
   const servers = {};
   for (const build of builds) {
     servers[build] = await serve(path.join(dir, build));
@@ -325,14 +329,18 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
       await mkdir(shots, { recursive: true });
       const file = store.pathOf(page.finalUrl);
       const address = (build) => `${servers[build].url}/${file.split('/').map(encodeURIComponent).join('/').replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '')}`;
-      const result = { baseline: options.baseline ? {} : null, ...Object.fromEntries(builds.map((b) => [b, {}])), foreign: {} };
+      const result = { baseline: options.baseline ? {} : null, ...Object.fromEntries(builds.map((b) => [b, {}])), foreign: {}, missing: {} };
+      const before = originals[index];
+      const seenNow = (originals[index] = { ...before });
       await Promise.all(Object.keys(VIEWPORTS).map(async (viewport) => {
         const sample = viewport === 'desktop' || !options.fast;
         const common = { sample, options };
-        log(`verifying ${viewport}: original`);
+        if (!before) log(`verifying ${viewport}: original`);
+        else if (!before[viewport]) return;
         // A site may turn visitors away half-way. What was measured until then is kept.
-        const original = await slot(() => observe(browser, viewport, page.finalUrl, common)).catch((error) => { failures.push(`${viewport}: ${error.message.split('\n')[0]}`); return null; });
+        const original = before?.[viewport] ?? await slot(() => observe(browser, viewport, page.finalUrl, common)).catch((error) => { failures.push(`${viewport}: ${error.message.split('\n')[0]}`); return null; });
         if (!original) return;
+        seenNow[viewport] = original;
         Object.assign(common, { script: { ...original.positions, start: original.motion.age, end: original.motion.end }, targets: original.targets });
         await writeFile(path.join(shots, `${viewport}-original.png`), original.image);
         const judge = async (name, seen) => {
@@ -345,9 +353,10 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
           log(`verifying ${viewport}: ${build}`);
           const seen = await observe(browser, viewport, address(build), { ...common, only: servers[build].url });
           result[build][viewport] = await judge(build, seen);
+          result.missing[build] = [...new Set([...(result.missing[build] ?? []), ...seen.missing])];
           result.foreign[build] = [...new Set([...(result.foreign[build] ?? []), ...seen.foreign])];
         }));
-        if (options.baseline) {
+        if (options.baseline && !before) {
           jobs.push(slot(async () => {
             log(`verifying ${viewport}: original against itself`);
             const again = await observe(browser, viewport, page.finalUrl, common).catch((error) => { failures.push(`${viewport}, original against itself: ${error.message.split('\n')[0]}`); return null; });
@@ -359,7 +368,7 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
       if (!Object.keys(result[builds[0]]).length) throw new Error(failures[0]);
       results.push(result);
     }
-    return { results, failures };
+    return { results, failures, originals };
   } finally {
     await Promise.all(Object.values(servers).map((s) => s.close()));
   }

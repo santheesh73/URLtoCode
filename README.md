@@ -39,6 +39,7 @@ node bin/twinframe.js https://your-site.example/
 | `--fast` | Record and check motion on desktop only |
 | `--no-verify` | Skip the comparison with the original |
 | `--no-baseline` | Skip comparing the original with itself |
+| `--repair` | Try to fix what the comparison finds. See [Repair](#repair) |
 | `--export css,gsap,motion` | Also write the motion as code. See [Take the motion with you](#take-the-motion-with-you) |
 | `--headed` | Show the browser |
 | `--channel NAME` | Use an installed browser, for example `chrome` |
@@ -120,6 +121,23 @@ The verifier loads the original and each copy the same way at 1440x900, 820x1180
 Scores are rounded down, so 99.996 shows as 99.99.
 
 What the motion check allows: two movements may be one screen frame apart, because sampling cannot tell those cases apart. A tail of changes below 0.3% of the range does not count towards a duration. If the page was still loading and the first frames were never painted, only the painted part is compared. The same rules apply to the original against itself.
+
+## Repair
+
+```bash
+node bin/twinframe.js https://your-site.example/ --repair
+```
+
+With `--repair` the verifier's findings are used to improve the copy, in up to 3 rounds. It is off by default, because every attempt loads the copy again at all three sizes, which takes about a minute. Even with nothing to keep, a run can take twice as long.
+
+- The mismatches with the largest visible area come first. The page is recorded once more per round, with 2 px scroll steps around the elements in question.
+- What the new recording says differently decides the repair: a new trigger, a new curve and duration, or new start and end values. If no curve fits, the recorded frames themselves are used. A file that the copy asks for and does not have is fetched again.
+- Each repair is applied alone to a second copy and measured. It stays only if the total score rises and neither a screen size nor another element gets worse by more than the noise. The noise is how far the original differs from itself, and how far two measurements of the unchanged copy differ.
+- On a page that keeps changing, a repair that helped its element but failed on something else is measured a second time by the same rules.
+- A round that improves nothing is the last one. At most 12 repairs are tried per round.
+- The report lists every attempt with its cause, the score before and after, and why it was reverted.
+
+Repair corrects recorded motion and missing files. It does not touch clicks, text changes, things on a timer, iframes or the mirror's own scripts.
 
 ## Safety
 

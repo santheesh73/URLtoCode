@@ -1,7 +1,7 @@
 import { VIEWPORTS, inject, newContext, open } from './browser.js';
 import { UserError, isTracker } from './net.js';
 import { absolute, cssRefs, eachResource, moduleRefs, parseHtml, parseSrcset } from './rewrite.js';
-import { decodeText, isCss, isHtml, isJs, stripHash } from './store.js';
+import { Store, decodeText, isCss, isHtml, isJs, stripHash } from './store.js';
 
 const MAX_BYTES = 60 * 1024 * 1024;
 const MAX_FILES = 600;
@@ -115,8 +115,11 @@ async function press(context, page, tf, busy, touch) {
   return presses;
 }
 
-/** Loads the page at one size, records its motion if asked, and returns the finished DOM. */
-async function visit(browser, viewport, url, store, { analyse, motion, options, log }) {
+/**
+ * Loads the page at one size, records its motion if asked, and returns the finished DOM.
+ * `closer` asks for a second look: { paths, hover } locates what starts these elements to 2 px and leaves out the rest.
+ */
+async function visit(browser, viewport, url, store, { analyse, motion, options, log, closer = null }) {
   const context = await newContext(browser, viewport, options);
   const warnings = [];
   try {
@@ -145,7 +148,7 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
         const found = await tf('bisect', toggles.map(({ id, attr, name, from, to }) => ({ id, attr, name, from, to })));
         toggles.forEach((t, i) => { t.at = found[i]; });
       }
-      if (viewport === 'desktop') {
+      if (viewport === 'desktop' && (!closer || closer.hover)) {
         log(`${viewport}: trying hover effects`);
         await hover(page, tf);
       }
@@ -158,11 +161,11 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       await tf('rest');
     }
     if (page.url() !== finalUrl && new URL(page.url()).origin !== new URL(finalUrl).origin) throw new UserError('The page navigated away while it was being recorded.');
-    const snapshot = await snapshotFrames(page, warnings, motion && analyse);
+    const snapshot = closer ? null : await snapshotFrames(page, warnings, motion && analyse);
     await assets.drain();
 
     if (recording) {
-      const probes = analyse.probes(recording);
+      const probes = analyse.probes(recording).filter((p) => !closer || p.paths.some((x) => closer.paths.includes(x)));
       const second = await context.newPage();
       second.on('dialog', (d) => d.dismiss().catch(() => {}));
       await open(second, url, options.timeout);
@@ -170,8 +173,9 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       await again('load');
       if (probes.length) {
         log(`${viewport}: locating scroll triggers`);
-        recording.triggers = await again('creep', probes);
+        recording.triggers = await again('creep', probes, closer ? 2 : 5);
       }
+      if (closer) return { recording };
       log(`${viewport}: trying buttons and menus`);
       const presses = await press(context, second, again, analyse.busy(recording), viewport === 'mobile');
       if (presses.length) {
@@ -186,6 +190,30 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
   } finally {
     await context.close();
   }
+}
+
+/** Downloads one file into the store. Returns its entry, or null. */
+async function fetchFile(context, store, url, referer) {
+  const response = await context.request.get(url, { headers: { referer }, timeout: 20000 }).catch(() => null);
+  if (response?.status() !== 200 || Number(response.headers()['content-length']) > MAX_BYTES) return null;
+  const body = await response.body().catch(() => null);
+  if (!body || body.length > MAX_BYTES) return null;
+  const final = stripHash(response.url());
+  if (final !== url) store.redirects.set(url, final);
+  store.add(final, body, response.headers()['content-type'] || '');
+  return store.get(final);
+}
+
+/** A second try for a file that the finished copy asks for and does not have. */
+export async function fetchAgain(browser, store, url, referer, options) {
+  const context = await newContext(browser, 'desktop', options);
+  try { return await fetchFile(context, store, url, referer); } finally { await context.close(); }
+}
+
+/** Records some elements of one page size again, with finer scroll steps. */
+export async function recordAgain(browser, viewport, url, closer, { analyse, options, log }) {
+  const { recording } = await visit(browser, viewport, url, new Store(), { analyse, motion: true, options, log, closer });
+  return recording;
 }
 
 /** Downloads files that the page mentions but this browser never asked for. */
@@ -234,14 +262,8 @@ async function fillGaps(browser, store, roots, options) {
       while (queue.length && fetched < MAX_FILES) {
         const { url, referer } = queue.shift();
         fetched++;
-        const response = await context.request.get(url, { headers: { referer }, timeout: 20000 }).catch(() => null);
-        if (response?.status() !== 200 || Number(response.headers()['content-length']) > MAX_BYTES) continue;
-        const body = await response.body().catch(() => null);
-        if (!body || body.length > MAX_BYTES) continue;
-        const final = stripHash(response.url());
-        if (final !== url) store.redirects.set(url, final);
-        store.add(final, body, response.headers()['content-type'] || '');
-        scan(store.get(final));
+        const entry = await fetchFile(context, store, url, referer);
+        if (entry) scan(entry);
       }
     };
     while (queue.length && fetched < MAX_FILES) await Promise.all(Array.from({ length: 8 }, worker));

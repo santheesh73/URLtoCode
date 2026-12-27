@@ -449,7 +449,7 @@
   };
 
   /** On a fresh page: creeps through each range to see where one-shot changes fire. */
-  tf.creep = async (ranges) => {
+  tf.creep = async (ranges, finest = 5) => {
     phase = 'probe';
     const found = {};
     for (const { paths, from, to } of ranges) {
@@ -460,7 +460,7 @@
       await sleep(250);
       const began = clock();
       for (const [path, el] of waiting) if (began - changed(el) < 200) waiting.delete(path);
-      const size = Math.max(5, Math.ceil((to - from) / 14));
+      const size = finest < 5 ? finest : Math.max(finest, Math.ceil((to - from) / 14));
       for (let lo = from; lo < to && waiting.size;) {
         const y = Math.min(to, lo + size);
         const mark = clock();

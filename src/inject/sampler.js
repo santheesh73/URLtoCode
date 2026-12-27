@@ -262,7 +262,7 @@
       }
       const elements = {};
       for (const [el, { series }] of [...watched, ...rested]) {
-        if (el.isConnected) elements[pathOf(el)] = { label: label(el), away: away.has(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
+        if (el.isConnected) elements[pathOf(el)] = { label: label(el), area: Math.min(1, el.offsetWidth * el.offsetHeight / (innerWidth * innerHeight)) || 0, away: away.has(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
       }
       return { age: this.age, end: this.end, marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
     },
