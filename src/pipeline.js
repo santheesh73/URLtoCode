@@ -11,7 +11,7 @@ import { Store } from './store.js';
 import { verify } from './verify.js';
 
 export const DEFAULTS = {
-  mode: 'both', pages: 1, out: 'twinframe-out', fast: false, verify: true, baseline: true, headed: false, channel: undefined, userAgent: undefined, timeout: 45000, blockPrivate: false,
+  mode: 'both', pages: 1, out: 'twinframe-out', fast: false, verify: true, baseline: true, headed: false, channel: undefined, userAgent: undefined, timeout: 45000, blockPrivate: false, export: [],
 };
 
 /** Zips a folder. Already compressed media is stored as it is. */
@@ -58,7 +58,7 @@ export async function recreate(input, options = {}, log = () => {}) {
 
     const name = `${new URL(pages[0].finalUrl).host}${new URL(pages[0].finalUrl).pathname}`.replace(/[^a-z0-9.-]+/gi, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'page';
     const dir = path.resolve(o.dir ?? path.join(o.out, name));
-    for (const old of ['mirror', 'rebuild', 'shots', 'report.json', 'report.html']) await rm(path.join(dir, old), { recursive: true, force: true });
+    for (const old of ['mirror', 'rebuild', 'shots', 'report.json', 'report.html', 'export']) await rm(path.join(dir, old), { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     const builds = o.mode === 'both' ? ['mirror', 'rebuild'] : [o.mode];
     if (builds.includes('mirror')) { log('Writing the mirror'); await buildMirror(store, pages, path.join(dir, 'mirror')); }

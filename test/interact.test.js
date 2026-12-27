@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { assertTargets, copyFixture, openCopy, row } from './helpers.js';
+import { assertExports, checkFixture } from './playback.js';
 
 let copy;
 before(async () => { copy = await copyFixture('interact'); });
@@ -75,3 +76,5 @@ test('interact: each build shows phones the page that phones get', async () => {
     } finally { await c.close(); }
   }
 });
+
+test('interact: exported animations move like the original on a blank page', async () => assertExports(await checkFixture('interact', copy)));

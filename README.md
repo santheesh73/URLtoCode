@@ -39,6 +39,7 @@ node bin/twinframe.js https://your-site.example/
 | `--fast` | Record and check motion on desktop only |
 | `--no-verify` | Skip the comparison with the original |
 | `--no-baseline` | Skip comparing the original with itself |
+| `--export css,gsap,motion` | Also write the motion as code. See [Take the motion with you](#take-the-motion-with-you) |
 | `--headed` | Show the browser |
 | `--channel NAME` | Use an installed browser, for example `chrome` |
 | `--user-agent TEXT` | Send this user agent |
@@ -85,6 +86,28 @@ docker run --init --ipc=host -p 127.0.0.1:4747:4747 -p 127.0.0.1:4750-4759:4750-
 ```
 
 If the server listens on more than this computer, as it does in Docker, it always asks for a password. Without `TWINFRAME_PASSWORD` it makes one up and prints it in its log. Use HTTPS in front of it before you let other people reach it, and set `TWINFRAME_ALLOWED_HOSTS` to its public name.
+
+## Take the motion with you
+
+Every row of the motion table in the report has a "Copy code" menu with CSS, GSAP and Motion for React, and "Download all" saves the whole screen size as files. The same files come from the command line:
+
+```bash
+node bin/twinframe.js https://your-site.example/ --export css,gsap,motion
+```
+
+They land in `export/<screen size>/`: `motion.css` with `motion-css.js` for effects that start on scrolling, `motion-gsap.js`, `motion.jsx`, and `motion.json` with the animations in neutral form. Further pages go to `export/page-2/` and so on. GSAP code needs `gsap`, React code needs `motion`.
+
+```js
+// card-reveal: Starts when the top of the first element reaches 80% of the screen height.
+// Not exact: measured from the page, 0.0502% off the recorded movement.
+```
+
+- Selectors come from the page's own ids, classes and tags. The code expects the same elements and does not bring their other styles.
+- A comment says how sure each animation is. Without one it is exact: the page stated the values itself. "Not exact" was measured from recorded frames. "Only approximate" means no curve fits, or the loop was longer than the recording.
+- If a format cannot do an animation, the menu and the file say so and name one that can. CSS cannot follow the scroll position with a delay, for example, and GSAP applies transforms in its own fixed order.
+- Text changes, clicks, slideshows on a timer and changes without a movement are not exported. Take them from the rebuild.
+- CSS scroll effects use scroll timelines, which not every browser has yet.
+- The code does not look at the reader's reduced-motion setting. Add that yourself.
 
 ## How the scores work
 
@@ -136,4 +159,4 @@ What the comparison leaves out:
 npm test
 ```
 
-The tests copy local sites (GSAP, plain CSS with AOS, Motion for React, and one with menus, timers, a canvas and a frame) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Expect about 15 minutes.
+The tests copy local sites (GSAP, plain CSS with AOS, Motion for React, and one with menus, timers, a canvas and a frame) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Exported code is played on a blank page and compared with the original frame by frame. Expect about 20 minutes.

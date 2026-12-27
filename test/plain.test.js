@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { assertTargets, copyFixture, openCopy } from './helpers.js';
+import { assertExports, checkFixture } from './playback.js';
 
 let copy;
 before(async () => { copy = await copyFixture('plain'); });
@@ -76,3 +77,5 @@ test('plain: the zip holds both builds and the report', async () => {
   for (const end of ['mirror/plain/index.html', 'rebuild/plain/index.html', 'mirror/serve.mjs', 'rebuild/serve.mjs', 'report.html', 'report.json']) assert.ok(names.some((n) => n.endsWith(end)), end);
   assert.ok((await readdir(`${copy.dir}/shots/0`)).length >= 21);
 });
+
+test('plain: exported animations move like the original on a blank page', async () => assertExports(await checkFixture('plain', copy)));

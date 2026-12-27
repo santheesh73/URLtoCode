@@ -237,7 +237,8 @@
     if (native.length < 5000) {
       native.push({
         t: now(), y: pos(), phase, step, id, type: event.type === 'transitionrun' ? 'transition' : 'animation', name: event.propertyName || event.animationName,
-        duration: t.duration, delay: t.delay, easing: event.type === 'transitionrun' ? t.easing : getComputedStyle(el).animationTimingFunction, iterations: String(t.iterations),
+        duration: t.duration, delay: t.delay, easing: event.type === 'transitionrun' ? t.easing : getComputedStyle(el).animationTimingFunction, iterations: String(t.iterations), direction: t.direction,
+        frames: a.effect.getKeyframes().map(({ computedOffset, offset, easing, composite, ...props }) => ({ offset: computedOffset, easing, ...props })),
       });
     }
   };

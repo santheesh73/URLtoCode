@@ -116,7 +116,7 @@ export async function buildMirror(store, pages, root) {
 const kids = (node) => node.children.filter((c) => c.type === 'tag' || c.type === 'style' || c.type === 'script');
 const shadowOf = (node) => kids(node).find((c) => c.name === 'template' && c.attribs.shadowrootmode);
 
-function findNode($, path_) {
+export function findNode($, path_) {
   let scope = $.root()[0];
   let node = null;
   for (const part of path_.split(' >>> ')) {
@@ -184,7 +184,7 @@ function replay(motion, name, fix) {
   const point = (t) => (t && 'target' in t ? { ...t, target: ref(t.target) } : t);
   const styles = (s) => s && Object.fromEntries(Object.entries(s).map(([k, v]) => [k, fix(k, v)]));
   const tracks = motion.tracks.map((t) => {
-    const { id, ids, type, prop, frames, waapi, keyframes, trigger, ease, error, exact, approximate, ...rest } = t;
+    const { id, ids, type, prop, frames, waapi, keyframes, trigger, ease, error, exact, approximate, whole, ...rest } = t;
     const out = { type, els: (ids ?? [id]).map(ref), ...rest, ...(prop && (type === 'scroll' || type === 'content') ? { prop } : {}), ...(ease ? { ease } : {}) };
     if (type === 'loop') out.keyframes = (waapi ? keyframes : frames.map(({ offset, value }) => ({ offset, [prop]: value }))).map((f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k === 'offset' || k === 'easing' ? k : camel(k), v])));
     else if (type === 'content') out.frames = frames.map(([at, v]) => [at, fix(prop, v)]);

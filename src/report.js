@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { bezier, easings } from './easing.js';
+import { easingFunction, easings } from './easing.js';
+import { FORMATS, animationCode, exportAll } from './export.js';
+import { motionModel, publicAnimation } from './model.js';
 import { align } from './values.js';
 
 /** Percent with two decimals, always rounded down, so an imperfect result can never read as 100. */
@@ -19,8 +21,6 @@ function curve({ easing, ease, keyframes, props, frames }) {
   const list = frames?.length > 2 ? frames.map((f) => [f.offset, f.value]) : null;
   const [name] = Object.keys(props ?? {});
   const sampled = list ?? (keyframes && name ? keyframes.filter((f) => name in f).map((f) => [f.offset, f[name]]) : null);
-  const steps = /^linear\((.*)\)$/.exec(easing ?? '')?.[1];
-  const numbers = /^cubic-bezier\((.*)\)$/.exec(easing ?? '')?.[1];
   if (sampled?.length > 2) {
     const aligned = align(name ?? 'transform', sampled.map(([, v]) => v)) ?? align('x', sampled.map(([, v]) => v));
     if (!aligned) return null;
@@ -28,14 +28,10 @@ function curve({ easing, ease, keyframes, props, frames }) {
     const c = range.reduce((best, [lo, hi], i) => (hi - lo > range[best][1] - range[best][0] ? i : best), 0);
     const [lo, hi] = range[c];
     points = between(aligned.rows.map((r, i) => [sampled[i][0], (r[c] - lo) / (hi - lo || 1)]));
-  } else if (steps) {
-    const parsed = steps.split(',').map((s) => s.trim().split(/\s+/));
-    const at = parsed.map((p) => { const pct = p.find((v) => v.endsWith('%')); return pct ? parseFloat(pct) / 100 : null; });
-    at[0] ??= 0;
-    at[at.length - 1] ??= 1;
-    points = between(parsed.map((p, i) => [at[i] ?? i / (parsed.length - 1), Number(p.find((v) => !v.endsWith('%')))]));
-  } else if (numbers) points = xs.map(bezier(...numbers.split(',').map(Number)));
-  else if (easings[easing] ?? easings[ease]) points = xs.map((easings[easing] ?? easings[ease]).fn);
+  } else {
+    const fn = easingFunction(easing) ?? easings[ease]?.fn;
+    if (fn) points = xs.map(fn);
+  }
   return points?.map((p) => Number(p.toFixed(3))) ?? null;
 }
 
@@ -59,7 +55,13 @@ function describeTrigger(track, els) {
   return `${point(trigger.enter, track.ids[0])}${trigger.leave ? `, until ${point(trigger.leave, track.ids[0])}` : ''}${trigger.once ? '' : ', reverses'}`;
 }
 
-function motionRows(motion) {
+/** Which animations of the model a row stands for, or why it has no code. */
+function codeOf(sources, { of, why }) {
+  const animations = [...new Set(sources.map((s) => of.get(s)).filter(Boolean))];
+  return { animations, noCode: animations.length ? null : sources.map((s) => why.get(s)).find(Boolean) ?? 'This cannot be written as code.' };
+}
+
+function motionRows(motion, model) {
   const rows = motion.tracks.map((t) => {
     const ids = t.ids ?? [t.id];
     const labels = [...new Set(ids.map((id) => motion.els[id].label))];
@@ -72,7 +74,7 @@ function motionRows(motion) {
     return {
       kind: t.type, element: labels.join(', '), count: ids.length, trigger: describeTrigger(t, motion.els), changes,
       duration: t.duration ?? null, delay: t.delay ?? 0, stagger: t.stagger ?? null, ease: t.ease ?? (t.type === 'scroll' ? 'follows scroll' : null), css: t.easing ?? null,
-      curve: t.duration ? curve(t) : null, error: t.error ?? null, exact: Boolean(t.exact || t.waapi), approximate: Boolean(t.approximate || t.ease === 'sampled'), alternate: Boolean(t.alternate),
+      curve: t.duration ? curve(t) : null, error: t.error ?? null, exact: Boolean(t.exact || t.waapi), approximate: Boolean(t.approximate || t.ease === 'sampled'), alternate: Boolean(t.alternate), ...codeOf([t], model),
     };
   });
   for (const { states, on } of motion.clicks ?? []) {
@@ -80,12 +82,14 @@ function motionRows(motion) {
     rows.push({
       kind: 'click', element: [...new Set(on.map((o) => o.label))].join(', '), count: new Set(on.map((o) => o.target)).size, trigger: `click, ${states.length} states`, changes: [], duration: moves[0]?.duration ?? null, delay: 0, stagger: null,
       ease: moves[0]?.ease ?? null, css: moves[0]?.easing ?? null, curve: moves[0] ? curve(moves[0]) : null, error: moves[0]?.error ?? null, exact: false, approximate: false, alternate: false,
+      animations: [], noCode: 'What a click does depends on the state of the page. Take it from the rebuild.',
     });
   }
   for (const n of motion.native) {
+    const sources = motion.events.filter((e) => motion.els[e.id].label === n.label && ['type', 'duration', 'delay', 'easing'].every((k) => e[k] === n[k]));
     rows.push({
       kind: n.type, element: n.label, count: n.elements, trigger: n.type === 'transition' ? 'CSS transition' : 'CSS animation', changes: n.names.map((name) => ({ name })), duration: n.duration, delay: n.delay, stagger: null,
-      ease: n.easing.startsWith('linear(') ? 'linear() from page' : n.easing, css: n.easing, curve: curve({ easing: n.easing }), error: null, exact: true, approximate: false, alternate: false,
+      ease: n.easing.startsWith('linear(') ? 'linear() from page' : n.easing, css: n.easing, curve: curve({ easing: n.easing }), error: null, exact: true, approximate: false, alternate: false, ...codeOf(sources, model),
     });
   }
   return rows;
@@ -107,9 +111,23 @@ export function scoreTable(report) {
   return lines.join('\n');
 }
 
+const eachModel = (sizes, fn) => Object.fromEntries(Object.entries(sizes).map(([size, { animations }]) => [size, fn(animations)]));
 const asset = (name) => readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8');
 
+/** Writes the exported code of every page and screen size into the folder "export". */
+async function writeExports(dir, pages, models, formats) {
+  for (const [i, sizes] of models.entries()) {
+    for (const [size, { animations }] of Object.entries(sizes)) {
+      const folder = path.join(dir, 'export', ...(i ? [`page-${i + 1}`] : []), size);
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, 'motion.json'), JSON.stringify({ page: pages[i].finalUrl, size, animations: animations.map(publicAnimation) }, null, 1));
+      for (const format of formats) for (const [name, text] of Object.entries(exportAll(animations, format).files)) await writeFile(path.join(folder, name), text);
+    }
+  }
+}
+
 export async function buildReport({ dir, input, store, pages, builds, checks, problem, options, seconds }) {
+  const models = pages.map((page) => Object.fromEntries(Object.entries(page.views).filter(([, v]) => v.motion).map(([size, v]) => [size, motionModel(v, size)])));
   const report = {
     tool: 'TwinFrame', url: input, created: new Date().toISOString(), seconds, problem, builds, files: store.entries.size,
     options: { mode: options.mode, pages: options.pages, fast: options.fast, verify: options.verify, baseline: options.baseline },
@@ -123,12 +141,15 @@ export async function buildReport({ dir, input, store, pages, builds, checks, pr
         mismatches: check ? each((r) => ({ total: r.motion?.mismatches.length ?? 0, list: r.motion?.mismatches.slice(0, 300) ?? [] })) : null,
         coverage: check ? Object.fromEntries(Object.entries(check[builds[0]]).map(([v, r]) => [v, { sampled: r.motion?.sampled ?? 0, elements: r.motion?.elements ?? 0, screenshotCut: r.cut }])) : null,
         otherHosts: check?.foreign ?? null,
-        motion: Object.fromEntries(Object.entries(page.views).filter(([, v]) => v.motion).map(([size, v]) => [size, motionRows(v.motion)])),
+        motion: Object.fromEntries(Object.entries(page.views).filter(([, v]) => v.motion).map(([size, v]) => [size, motionRows(v.motion, models[i][size])])),
+        animations: eachModel(models[i], (list) => list.map((a) => ({ ...publicAnimation(a), code: Object.fromEntries(Object.keys(FORMATS).map((f) => [f, animationCode(a, f, list)])) }))),
+        exports: eachModel(models[i], (list) => Object.fromEntries(Object.keys(FORMATS).map((f) => [f, exportAll(list, f)]))),
         notes: [...new Set(Object.entries(page.views).flatMap(([size, v]) => (v.motion?.notes ?? []).map((n) => `${size}: ${n}`)))],
         warnings: page.warnings, variants: page.variants ?? null,
       };
     }),
   };
+  if (options.export.length) await writeExports(dir, pages, models, options.export);
   await writeFile(path.join(dir, 'report.json'), JSON.stringify(report, null, 1));
   const data = JSON.stringify(report).replace(/</g, '\\u003c');
   // Functions as replacements, because "$&" in page data would otherwise be expanded.

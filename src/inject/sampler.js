@@ -224,7 +224,7 @@
       const up = [0.75, 0.5, 0.25, 0].map((f) => Math.round(max * f));
       return { down, up: max ? up : [] };
     },
-    async run({ down, up, start }) {
+    async run({ down, up, start, end }) {
       box = findBox();
       const calm = await mark('load', null, 700, 6000);
       // Page scripts may start moving things long before this function is called.
@@ -249,6 +249,9 @@
       for (const y of down) await mark(`scroll to ${y}`, () => jump(y), 260, 3500);
       for (const y of up) await mark(`back to ${y}`, () => jump(y), 260, 3500);
       await quiet(500, 3000);
+      // The picture shows endless movements at some point of their round. Copies wait for the same point, which the pause lets them do.
+      await sleep(end ? Math.max(0, end - now()) : 1000);
+      this.end = now();
     },
     result() {
       sampling = false;
@@ -261,7 +264,7 @@
       for (const [el, { series }] of [...watched, ...rested]) {
         if (el.isConnected) elements[pathOf(el)] = { label: label(el), away: away.has(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
       }
-      return { age: this.age, marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
+      return { age: this.age, end: this.end, marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
     },
   };
 })();

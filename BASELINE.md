@@ -35,3 +35,18 @@ The first check, at `fc8cd92`, passed its tests, but the interact rebuild had 99
 
 - **Cause:** the verifier watched each page for as long as that page's own timers asked for. The rebuild runs a whole slideshow round on one timer, so it was watched 5 seconds longer and photographed at another moment of the show. The pictures differed, although the motion was the same.
 - **Fix:** copies now start the scroll script at the same age as the original did. No tolerance or threshold was relaxed. The interact test now asks for 99.5 as well.
+
+## After phase 1, motion export
+
+Same table, clean clone, 74 of 74 tests passed.
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | mirror | 99.99 / 100 | 99.99 / 100 | 99.99 / 100 |
+| | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | original vs. itself | 99.69 / 100 | 100 / 100 | 100 / 100 |
+| | mirror | 99.91 / 100 | 99.94 / 100 | 100 / 100 |
+| | rebuild | 99.93 / 100 | 99.81 / 100 | 100 / 100 |
+
+An earlier run of this phase failed: the interact rebuild had 99.40 on tablet pixels, with 100 on motion. Phase 1 does not change the rebuild. The pictures were taken when the scroll script happened to end, up to a few hundred milliseconds apart, so a slideshow that turns every 1.5 seconds could be on another slide. Copies now pause at the age at which the original paused, which brings them within about 12 ms. No threshold or tolerance changed.

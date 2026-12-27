@@ -72,6 +72,38 @@ export function toLinear(fn, tolerance = 0.0015) {
   return `linear(${stops.join(', ')})`;
 }
 
+/** Any CSS easing as a function, or null when it is not known. */
+export function easingFunction(css) {
+  const [, name, inner] = /^([a-z-]+)(?:\((.*)\))?$/.exec(css?.trim() ?? '') ?? [];
+  if (name === 'cubic-bezier') return bezier(...inner.split(',').map(Number));
+  if (name === 'linear' && inner) { const stops = linearStops(css); return (x) => between(stops, x); }
+  if (name === 'steps' || /^step-/.test(name)) {
+    const [n, edge = 'end'] = name === 'steps' ? inner.split(',').map((v) => v.trim()) : ['1', name.slice(5)];
+    if (/^(end|jump-end)$/.test(edge)) return (x) => (x >= 1 ? 1 : Math.floor(x * n) / n);
+    if (/^(start|jump-start)$/.test(edge)) return (x) => Math.min(1, (Math.floor(x * n) + 1) / n);
+    return null;
+  }
+  return easings[css]?.fn ?? null;
+}
+const between = (stops, x) => {
+  const k = Math.max(1, stops.findIndex(([at]) => at >= x));
+  const [a, b] = [stops[k - 1], stops[k] ?? stops.at(-1)];
+  return a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0] || 1));
+};
+/** The stops of a CSS linear() as [x, y]. */
+export function linearStops(css) {
+  const parsed = /^linear\((.*)\)$/.exec(css)[1].split(',').map((s) => s.trim().split(/\s+/));
+  const at = parsed.map((p) => { const pct = p.find((v) => v.endsWith('%')); return pct ? parseFloat(pct) / 100 : null; });
+  at[0] ??= 0;
+  at[at.length - 1] ??= 1;
+  for (let i = 1; i < at.length; i++) {
+    if (at[i] !== null) continue;
+    const next = at.findIndex((v, k) => k > i && v !== null);
+    at[i] = at[i - 1] + (at[next] - at[i - 1]) / (next - i + 1);
+  }
+  return parsed.map((p, i) => [at[i], Number(p.find((v) => !v.endsWith('%')))]);
+}
+
 const LIBRARY = [
   { name: 'linear', css: 'linear', fn: (x) => x },
   ...[['ease', 0.25, 0.1, 0.25, 1], ['ease-in', 0.42, 0, 1, 1], ['ease-out', 0, 0, 0.58, 1], ['ease-in-out', 0.42, 0, 0.58, 1]].map(([name, ...b]) => ({ name, css: name, fn: bezier(...b) })),

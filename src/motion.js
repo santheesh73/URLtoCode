@@ -182,16 +182,21 @@ function shapeRun({ name, before, changes }) {
   const jump = dist(previous, rows[0]);
   const next = rows.findIndex((r, i) => i > 0 && !near(r, rows[0]));
   const jumped = jump > extent * 0.1 && jump > 3 * dist(rows[0], rows[Math.max(next, 1)]);
-  const from = jumped ? rows[0] : previous;
-  const p = progress(rows, from, to);
-  // Two writes within one frame share a time stamp. Only the last one was painted.
-  const samples = p?.map((v, i) => ({ t: changes[i].t, p: v })).filter((s, i, all) => all[i + 1]?.t !== s.t);
-  if (samples) {
-    if (!jumped) samples.unshift({ t: changes[0].t - 17, p: 0, w: 0.5 });
-    const end = changes.at(-1).t;
-    for (const extra of [17, 50, 100]) samples.push({ t: end + extra, p: 1, w: 0.5 });
-  }
-  return { name, jumped, start: changes[0].t, end: changes.at(-1).t, rows, times: changes.map((c) => c.t), from: aligned.write(from), to: aligned.write(to), write: aligned.write, samples };
+  const describe = (from, lead) => {
+    const p = progress(rows, from, to);
+    // Two writes within one frame share a time stamp. Only the last one was painted.
+    const samples = p?.map((v, i) => ({ t: changes[i].t, p: v })).filter((s, i, all) => all[i + 1]?.t !== s.t);
+    if (samples) {
+      if (lead) samples.unshift({ t: changes[0].t - 17, p: 0, w: 0.5 });
+      const end = changes.at(-1).t;
+      for (const extra of [17, 50, 100]) samples.push({ t: end + extra, p: 1, w: 0.5 });
+    }
+    return { name, jumped, start: changes[0].t, end: changes.at(-1).t, rows, times: changes.map((c) => c.t), from: aligned.write(from), to: aligned.write(to), write: aligned.write, samples };
+  };
+  const shape = describe(jumped ? rows[0] : previous, !jumped);
+  // A slow page can miss the first frames. The value set before then tells where the movement was meant to start.
+  if (jumped) shape.whole = describe(previous, false);
+  return shape;
 }
 
 const sampledFrames = (shape) => {
@@ -223,10 +228,16 @@ function fitRuns(shapes, load) {
     }
     return f && { start: f.start, duration: f.duration, ease: f.name, easing: f.css, error: f.error, props: Object.fromEntries(list.map((s) => [s.name, [s.from, s.to]])), jumped: list.every((s) => s.jumped) };
   };
-  const together = shapes.length > 1 ? solve(shapes) : null;
+  const solved = (list) => {
+    const f = solve(list);
+    const whole = f && load && list.every((s) => s.whole) ? solve(list.map((s) => s.whole)) : null;
+    if (whole && whole.error < 0.006) f.whole = whole;
+    return f;
+  };
+  const together = shapes.length > 1 ? solved(shapes) : null;
   if (together) return [together];
   return shapes.map((s) => {
-    const single = solve([s]);
+    const single = solved([s]);
     if (single) return single;
     const { start, duration, frames } = sampledFrames(s);
     return { start, duration, ease: 'sampled', easing: 'linear', error: null, jumped: s.jumped, props: { [s.name]: [frames[0].value, frames.at(-1).value] }, keyframes: frames.map(({ offset, value }) => ({ offset, [s.name]: value })) };
@@ -325,7 +336,8 @@ function loopTrack(series, ready) {
       const make = (v) => write(rows[0].map((x, i) => (i === c ? v : x)));
       const ends = forward > 0 ? [base, base + size] : [base + size, base];
       const now = ((rows[0][c] - ends[0]) * forward % size + size) % size;
-      return { ...common, frames: [{ offset: 0, value: make(ends[0]) }, { offset: 1, value: make(ends[1]) }], duration: period, easing: 'linear', ease: 'linear', at: times[0] - ready - now / size * period };
+      const missed = rows.map((r, i) => { const d = ((r[c] - ends[0]) * forward - (now + (times[i] - times[0]) / period * size)) % size; return Math.min(Math.abs(d), size - Math.abs(d)) / size; });
+      return { ...common, error: Math.sqrt(missed.reduce((s, d) => s + d * d, 0) / missed.length), frames: [{ offset: 0, value: make(ends[0]) }, { offset: 1, value: make(ends[1]) }], duration: period, easing: 'linear', ease: 'linear', at: times[0] - ready - now / size * period };
     }
   }
   if (found.kind === 'periodic') {
@@ -359,7 +371,7 @@ function loopTrack(series, ready) {
           const start = values[a] < values[b] ? times[a] : times[a] - duration;
           // The extreme lies between two frames, so its rounded value is the better estimate.
           const tidy = (row) => row.map((v) => (Math.abs(v - Math.round(v)) < Math.max(0.02, (max - min) * 0.004) ? Math.round(v) : v));
-          return { ...common, frames: neat.map((v, offset) => ({ offset, value: write(tidy(v)) })), duration, easing: f.css, ease: f.name, alternate: true, at: start - ready };
+          return { ...common, frames: neat.map((v, offset) => ({ offset, value: write(tidy(v)) })), duration, easing: f.css, ease: f.name, error: f.error, alternate: true, at: start - ready };
         }
       }
     }
@@ -626,8 +638,8 @@ function analyse(recording, before = null) {
   moves.sort((a, b) => a.start - b.start);
 
   // ---- from movements to tracks ----------------------------------------------------------------------------------
-  const spec = ({ props, keyframes, duration, easing, ease, error, exact, iterations, direction }) => ({
-    props, keyframes, duration, easing, ease, error, exact, ...(iterations > 1 ? { iterations, direction } : {}),
+  const spec = ({ props, keyframes, duration, easing, ease, error, exact, iterations, direction, whole }) => ({
+    props, keyframes, duration, easing, ease, error, exact, ...(iterations > 1 ? { iterations, direction } : {}), ...(whole ? { whole } : {}),
   });
   const label = (m) => Object.keys(m.props).sort().join();
   const load = moves.filter(isLoad);
@@ -725,6 +737,7 @@ function analyse(recording, before = null) {
   const steps = new Map();
   const pairUp = (s) => list.find((o) => o.id === s.id && (o.change.phase === 'up' || (isDown(o.change) && o.change.t > s.change.t)) && Object.entries(s.was.class).every(([k, v]) => o.class[k] === v) && Object.entries(s.was.style).every(([k, v]) => o.style[k] === v));
   const used = new Set();
+  const causes = []; // what a scroll position switched, because CSS transitions follow from it
   for (const s of list) {
     if (used.has(s)) continue;
     const { id, change } = s;
@@ -746,10 +759,13 @@ function analyse(recording, before = null) {
       const byView = enter.view > 0.05 && Object.keys(s.class).length > 0;
       if (undo && !byView) {
         if (!steps.has(id)) steps.set(id, []);
-        steps.get(id).push([Math.round(bisected(change.t) ?? range(id, change)[1]), what, s.was]);
+        const y = Math.round(bisected(change.t) ?? range(id, change)[1]);
+        steps.get(id).push([y, what, s.was]);
+        causes.push({ id, t: change.t, trigger: { on: 'view', enter: { y } } });
       } else {
         const trigger = { on: 'view', enter, once: !undo };
         if (undo && isDown(undo.change)) { trigger.leave = threshold(id, range(id, undo.change)); used.add(undo); }
+        causes.push({ id, t: change.t, trigger });
         if (trigger.once) leads.set(`${id}|${change.phase}|${change.step}`, { from: change.t, trigger });
         tracks.push({ type: 'set', ids: [id], ...what, delay: 0, trigger, back: undo && { style: s.was.style, class: s.was.class } });
       }
@@ -763,6 +779,44 @@ function analyse(recording, before = null) {
     const full = [[0, zero]];
     for (const [y, change] of points) full.push([y, { style: { ...full.at(-1)[1].style, ...change.style }, class: { ...full.at(-1)[1].class, ...change.class } }]);
     tracks.push({ type: 'steps', id, points: full });
+  }
+
+  // ---- CSS transitions and keyframes ---------------------------------------------------------------------------------
+  const native = [];
+  const events = new Map(); // one entry for all properties that share an element, a moment and a clock
+  for (const n of recording.native) {
+    if (!alive(n.id) || !n.frames?.length || passive(n.phase)) continue;
+    const key = [n.id, n.phase, n.step, n.type, n.duration, n.delay, n.easing, Math.round(n.t), n.type === 'animation' ? n.name : ''].join('|');
+    const frames = n.frames.map((f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k === 'offset' || k === 'easing' ? k : kebab(k), v])));
+    if (events.has(key)) events.get(key).keyframes.forEach((f, i) => Object.assign(f, frames[i])); else events.set(key, { ...n, keyframes: frames });
+  }
+  const natives = [...events.values()];
+  const nameOf = (n) => [n.id, n.type, ...Object.keys(n.keyframes[0]).sort()].join('|');
+  const facts = (n) => ({ keyframes: n.keyframes, duration: n.duration, delay: n.delay, easing: n.easing });
+  const above = (a, b) => a === b || els[b].path.startsWith(`${els[a].path} > `) || els[b].path.startsWith(`${els[a].path} >>> `);
+  const shown = (n) => timers.has(n.id) || [...timers].some((t) => alive(t) && above(t, n.id));
+  for (const n of natives) {
+    if (n.phase === 'up' || n.phase === 'hover-out' || native.some((o) => nameOf(o) === nameOf(n) && o.phase === n.phase && (n.phase !== 'hover-in' || o.trigger.target === recording.hovers[n.step]))) continue;
+    const track = { phase: n.phase, id: n.id, type: n.type, name: n.name, iterations: n.iterations, direction: n.direction, ...facts(n) };
+    const twin = (test) => natives.find((o) => o !== n && nameOf(o) === nameOf(n) && test(o));
+    if (shown(n) && n.iterations !== 'Infinity') native.push({ ...track, trigger: { on: 'timer' } });
+    else if (n.phase === 'hover-in') {
+      const target = recording.hovers[n.step];
+      if (!alive(target) || new Set(natives.filter((o) => o.id === n.id && o.phase === n.phase).map((o) => o.step)).size > 5) continue;
+      const out = twin((o) => o.phase === 'hover-out' && o.step === n.step);
+      native.push({ ...track, trigger: { on: 'hover', target }, back: out && facts(out) });
+    } else if (isLoad(n)) {
+      // The event of an animation comes after its delay, the event of a transition before it.
+      const at = Math.max(0, Math.round(n.t - (n.type === 'animation' ? n.delay : 0) - ready));
+      native.push({ ...track, at, trigger: { on: twin((o) => isLoad(o) && o.t > n.t) && n.iterations !== 'Infinity' ? 'timer' : 'load' } });
+    } else {
+      const near_ = causes.filter((c) => Math.abs(n.t - c.t) <= 50);
+      const cause = near_.find((c) => c.id === n.id) ?? near_.find((c) => above(c.id, n.id)) ?? near_[0];
+      const out = twin((o) => o.t > n.t && (o.phase === 'up' || o.phase === 'down'));
+      const trigger = { ...(cause?.trigger ?? { on: 'view', enter: threshold(n.id, range(n.id, n), n.t) }) };
+      if (trigger.once === undefined) trigger.once = !out;
+      native.push({ ...track, trigger, back: trigger.once ? undefined : out && facts(out) });
+    }
   }
 
   // ---- text and other content --------------------------------------------------------------------------------------
@@ -843,7 +897,7 @@ function analyse(recording, before = null) {
   if (!before && votes.now.size) return analyse(recording, votes.now);
   return {
     init: [...init].filter(([id, s]) => alive(id) && (Object.keys(s.style).length || Object.keys(s.class).length)).map(([id, s]) => ({ id, ...s })),
-    tracks, notes: [...new Set(notes)], native: summariseNative(recording), els, scroller: recording.scroller,
+    tracks, notes: [...new Set(notes)], native: summariseNative(recording), els, scroller: recording.scroller, max: recording.max, events: native,
     pressed: moves.filter((m) => m.phase === 'click').map((m) => ({ step: m.step, el: els[m.id].path, delay: wait(m, m.start), ...spec(m) })),
   };
 }
@@ -878,7 +932,9 @@ function analyseViews(views) {
     const at = to.els.findIndex((e) => e?.path === from.els[id].path);
     return at < 0 ? to.els.push(from.els[id]) - 1 : at;
   };
-  for (const t of from.tracks) if (t.trigger?.on === 'hover') to.tracks.push({ ...t, ids: t.ids.map(same), trigger: { on: 'hover', target: same(t.trigger.target) } });
+  const hover = (t) => ({ on: 'hover', target: same(t.trigger.target) });
+  for (const t of from.tracks) if (t.trigger?.on === 'hover') to.tracks.push({ ...t, ids: t.ids.map(same), trigger: hover(t) });
+  for (const n of from.events) if (n.trigger.on === 'hover') to.events.push({ ...n, id: same(n.id), trigger: hover(n) });
 }
 
 export const motion = { properties, toggles, probes, unfinished, busy, analyseViews };

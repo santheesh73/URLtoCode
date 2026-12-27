@@ -88,26 +88,62 @@ function curve(points) {
   return svg;
 }
 
+const FORMATS = { css: 'CSS', gsap: 'GSAP', motion: 'Motion for React' };
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* only allowed on secure pages */ }
+  const box = h('textarea', { style: 'position:fixed;opacity:0' });
+  box.value = text;
+  document.body.append(box);
+  box.select();
+  const done = document.execCommand('copy');
+  box.remove();
+  return done;
+}
+function download(name, text) {
+  const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function copyMenu(row, list) {
+  const own = (row.animations ?? []).map((id) => list.find((a) => a.id === id)).filter(Boolean);
+  if (!own.length) return row.noCode ? h('span', { class: 'change' }, `No code. ${row.noCode}`) : null;
+  const status = h('span', { class: 'change', role: 'status' });
+  const choices = own.flatMap((a) => [own.length > 1 ? h('strong', {}, a.target.selector) : null, ...Object.entries(FORMATS).map(([format, name]) => {
+    const { code, unsupported, suggest } = a.code[format];
+    if (!code) return h('span', { class: 'change' }, `${name}: ${unsupported}${suggest ? ` Use ${FORMATS[suggest]}.` : ''}`);
+    return h('button', { type: 'button', onclick: async () => { status.textContent = await copyText(code) ? `${name} copied.` : 'The browser did not allow copying.'; } }, name);
+  })]);
+  return h('details', { class: 'copy' }, h('summary', {}, 'Copy code'), h('div', {}, choices, status));
+}
+
 function motion(page) {
   const sizes = Object.keys(page.motion);
   if (!sizes.length) return null;
   const body = h('tbody');
   const count = h('p', {});
   const change = ({ name, from, to }) => h('span', { class: 'change' }, `${name}${from !== undefined && from !== '' ? `: ${from} to ${to}` : to !== undefined ? `: ${to ?? 'unset'}` : ''}`);
+  const all = h('div', { class: 'controls' });
   const fill = (size) => {
     const rows = page.motion[size];
+    const animations = page.animations?.[size] ?? [];
+    all.hidden = !animations.length;
+    all.replaceChildren(h('span', {}, 'Download all'), ...Object.entries(FORMATS).map(([format, name]) => h('button', { type: 'button', onclick: () => { for (const [file, text] of Object.entries(page.exports[size][format].files)) download(file, text); } }, name)));
     count.textContent = rows.length ? 'Durations and easings were measured from recorded frames, or read from the page where it states them.' : 'No motion was found at this size.';
     body.replaceChildren(...rows.map((r) => h('tr', {},
       h('td', { class: 'what' }, `${r.element}${r.count > 1 ? `, ${r.count} elements` : ''}`, r.changes.slice(0, 5).map(change), r.changes.length > 5 ? h('span', { class: 'change' }, `and ${r.changes.length - 5} more`) : null),
       h('td', { class: 'trigger' }, r.trigger),
       h('td', {}, r.duration ? `${r.duration} ms` : 'instant', r.delay ? h('span', { class: 'change' }, `after ${r.delay} ms`) : null, r.stagger ? h('span', { class: 'change' }, `${r.stagger} ms stagger`) : null),
       h('td', {}, r.ease ?? '', r.alternate ? h('span', { class: 'change' }, 'back and forth') : null, r.approximate ? h('span', { class: 'change mark' }, 'approximate') : null),
-      h('td', { class: 'curve' }, curve(r.curve)))));
+      h('td', { class: 'curve' }, curve(r.curve)),
+      h('td', { class: 'code' }, copyMenu(r, animations)))));
   };
   fill(sizes[0]);
   return h('section', { class: 'block' }, h('h3', {}, 'Motion in the rebuild'),
-    h('div', { class: 'controls' }, select('Screen', sizes.map((s) => [s, SIZES[s]]), (e) => fill(e.target.value))), count,
-    h('div', { class: 'motion' }, h('table', {}, h('thead', {}, h('tr', {}, ['Element', 'Trigger', 'Duration', 'Easing', 'Curve'].map((t) => h('th', { scope: 'col' }, t)))), body)));
+    h('div', { class: 'controls' }, select('Screen', sizes.map((s) => [s, SIZES[s]]), (e) => fill(e.target.value))), count, all,
+    h('div', { class: 'motion' }, h('table', {}, h('thead', {}, h('tr', {}, ['Element', 'Trigger', 'Duration', 'Easing', 'Curve', 'Code'].map((t) => h('th', { scope: 'col' }, t)))), body)));
 }
 
 function mismatches(page) {

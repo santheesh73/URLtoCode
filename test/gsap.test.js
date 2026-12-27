@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { assertTargets, copyFixture, openCopy, row } from './helpers.js';
+import { assertExports, checkFixture } from './playback.js';
 
 let copy;
-before(async () => { copy = await copyFixture('gsap'); });
+before(async () => { copy = await copyFixture('gsap', { export: ['css', 'gsap', 'motion'] }); });
 after(() => copy?.clean());
 
 test('gsap: both builds reach their targets', () => assertTargets(copy));
@@ -76,4 +78,19 @@ test('gsap: only a lasting change of size reloads the rebuild', async () => {
     await Promise.all([c.page.waitForEvent('load'), c.page.setViewportSize({ width: 390, height: 844 })]);
     assert.equal(await c.page.evaluate(() => window.same), undefined);
   } finally { await c.close(); }
+});
+
+test('gsap: exported animations move like the original on a blank page', async () => assertExports(await checkFixture('gsap', copy)));
+
+test('gsap: they still do when all are taken together', async () => assertExports(await checkFixture('gsap', copy, true)));
+
+test('gsap: --export writes the code of every screen size', async () => {
+  for (const size of ['desktop', 'tablet', 'mobile']) {
+    const folder = `${copy.dir}/export/${size}`;
+    assert.deepEqual((await readdir(folder)).sort(), ['motion-css.js', 'motion-gsap.js', 'motion.css', 'motion.json', 'motion.jsx']);
+    const { animations } = JSON.parse(await readFile(`${folder}/motion.json`, 'utf8'));
+    const card = animations.find((a) => a.target.selector === '.card');
+    assert.deepEqual([card.type, card.easing.name, card.confidence.level], ['reveal', 'power2.out', 'fitted']);
+    assert.ok(!(await Promise.all(['motion.css', 'motion-gsap.js', 'motion.jsx', 'motion.json'].map((f) => readFile(`${folder}/${f}`, 'utf8')))).join('').includes('data-tf'));
+  }
 });

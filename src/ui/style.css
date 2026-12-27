@@ -82,6 +82,9 @@ thead th { font-weight: 600; color: var(--soft); }
 .motion svg { display: block; width: 84px; height: 56px; overflow: visible; }
 .motion svg path { fill: none; stroke: var(--copy); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .motion svg line { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.copy { min-width: 150px; }
+.copy summary { cursor: pointer; font-weight: 600; }
+.copy > div { display: grid; gap: 6px; justify-items: start; margin-top: 8px; }
 .mark { font-weight: 600; }
 .plain { padding-left: 1.2em; max-width: 80ch; }
 .plain li { overflow-wrap: anywhere; margin-bottom: 4px; }
@@ -100,5 +103,6 @@ thead th { font-weight: 600; color: var(--soft); }
   .motion tr { display: grid; grid-template-columns: 1fr 92px; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .motion td { border: 0; padding: 0; grid-column: 1; }
   .motion td.curve { grid-column: 2; grid-row: 1 / span 4; }
+  .motion td.code { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .bar { animation: none; background-size: 100% 100%; } }

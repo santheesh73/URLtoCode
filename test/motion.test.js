@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { assertTargets, copyFixture, openCopy } from './helpers.js';
+import { assertExports, checkFixture } from './playback.js';
 
 let copy;
 before(async () => { copy = await copyFixture('motion'); });
@@ -28,3 +29,7 @@ test('motion: hover is replayed in the rebuild', async () => {
     assert.deepEqual(c.errors, []);
   } finally { await c.close(); }
 });
+
+test('motion: exported animations move like the original on a blank page', async () => assertExports(await checkFixture('motion', copy)));
+
+test('motion: they still do when all are taken together', async () => assertExports(await checkFixture('motion', copy, true)));
