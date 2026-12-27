@@ -11,3 +11,23 @@ Design decisions
 - Private-address blocking is a filtering proxy that every browser connection goes through, not a request hook. Playwright does not re-run route handlers for redirects, and a proxy can pin the DNS answer it checked.
 - Reveals are stored as an active range (`enter`, optional `leave`), with a separate `back` animation when they reverse.
 - Trigger positions are narrowed with a second, slower pass on a fresh page, since one-shot reveals cannot be bisected.
+
+# Second plan: export, repair, MCP, tokens, React
+
+One phase at a time. Each ends with the full test run, a comparison with BASELINE.md and a go-ahead.
+
+1. **Motion export**
+   - New: `src/model.js` (tracks to one neutral motion model, stagger, confidence, readable selectors), `src/export.js` (CSS, GSAP and Motion for React generators), `test/export.test.js`.
+   - Changed: `src/pipeline.js`, `src/report.js` (writes `motion.json` and `export/`), `bin/twinframe.js` (`--export`), `src/ui/report-view.js`, `src/ui/style.css`, `src/server.js` (download), README.
+2. **Self-repair**
+   - New: `src/repair.js` (ranking, causes, one trial at a time), `test/repair.test.js`.
+   - Changed: `src/capture.js` and `src/inject/recorder.js` (record again around one element or scroll position), `src/motion.js` (refit one track), `src/build.js` (write a rebuild from changed tracks), `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `bin/twinframe.js`, README. `src/verify.js` is only called, not changed.
+3. **MCP server**
+   - New: `src/mcp.js`, `test/mcp.test.js`. Dependency: `@modelcontextprotocol/sdk`, pinned.
+   - Changed: `bin/twinframe.js` (`mcp`), `src/worker.js` (progress for a second caller), README.
+4. **Design tokens**
+   - New: `src/inject/styles.js` (computed styles), `src/tokens.js`, `test/tokens.test.js`, `test/fixtures/tokens/`.
+   - Changed: `src/capture.js`, `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `src/mcp.js`, README.
+5. **React export**
+   - New: `src/react.js`, `test/react.test.js`. Vite and React are dependencies of the generated project, and dev dependencies here for its test.
+   - Changed: `src/pipeline.js`, `src/report.js`, `bin/twinframe.js`, README.
