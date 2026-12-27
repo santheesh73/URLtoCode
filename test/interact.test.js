@@ -7,7 +7,7 @@ before(async () => { copy = await copyFixture('interact'); });
 after(() => copy?.clean());
 
 // Its film, slideshow and typed text stand at another point in every visit, also when the original is compared with itself.
-test('interact: both builds match, hover, clicks and timers included', () => assertTargets(copy, [['mirror', 99.5, 100], ['rebuild', 99, 95]]));
+test('interact: both builds match, hover, clicks and timers included', () => assertTargets(copy, [['mirror', 99.5, 100], ['rebuild', 99.5, 95]]));
 
 test('interact: menu, tabs, filters, slider and dialog work without the original scripts', async () => {
   const c = await openCopy(`${copy.dir}/rebuild`, '/interact/');

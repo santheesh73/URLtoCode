@@ -224,7 +224,7 @@
       const up = [0.75, 0.5, 0.25, 0].map((f) => Math.round(max * f));
       return { down, up: max ? up : [] };
     },
-    async run({ down, up }) {
+    async run({ down, up, start }) {
       box = findBox();
       const calm = await mark('load', null, 700, 6000);
       // Page scripts may start moving things long before this function is called.
@@ -238,12 +238,14 @@
       const alarm = Math.max(0, ...waits.filter((w) => w.at + w.wait > performance.now() - 500).map((w) => w.wait));
       const from = now();
       resting = true;
-      await sleep(Math.max(calm ? 700 : 3000, alarm && alarm * 1.2 + 300));
+      // Copies are watched for as long as the original was, so that both are the same age when they are compared.
+      await sleep(start ? Math.max(700, start - now()) : Math.max(calm ? 700 : 3000, alarm && alarm * 1.2 + 300));
       const moved = () => [...watched.values()].flatMap(({ series }) => series.filter((s) => !loops.has(s) && s.t.at(-1) > from));
-      if (moved().length || busy.size) await sleep(calm ? 6000 : 12000);
+      if (!start && (moved().length || busy.size)) await sleep(calm ? 6000 : 12000);
       resting = false;
       for (const s of moved()) timed.add(s);
       if (busy.size) for (const el of watched.keys()) if (within(el)) watched.delete(el);
+      this.age = now();
       for (const y of down) await mark(`scroll to ${y}`, () => jump(y), 260, 3500);
       for (const y of up) await mark(`back to ${y}`, () => jump(y), 260, 3500);
       await quiet(500, 3000);
@@ -259,7 +261,7 @@
       for (const [el, { series }] of [...watched, ...rested]) {
         if (el.isConnected) elements[pathOf(el)] = { label: label(el), away: away.has(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
       }
-      return { marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
+      return { age: this.age, marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
     },
   };
 })();

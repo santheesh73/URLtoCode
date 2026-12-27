@@ -333,7 +333,7 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
         // A site may turn visitors away half-way. What was measured until then is kept.
         const original = await slot(() => observe(browser, viewport, page.finalUrl, common)).catch((error) => { failures.push(`${viewport}: ${error.message.split('\n')[0]}`); return null; });
         if (!original) return;
-        Object.assign(common, { script: original.positions, targets: original.targets });
+        Object.assign(common, { script: { ...original.positions, start: original.motion.age }, targets: original.targets });
         await writeFile(path.join(shots, `${viewport}-original.png`), original.image);
         const judge = async (name, seen) => {
           const { diff, ...pixels } = comparePixels(original.image, seen.image);

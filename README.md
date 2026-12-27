@@ -88,7 +88,7 @@ If the server listens on more than this computer, as it does in Docker, it alway
 
 ## How the scores work
 
-The verifier loads the original and each copy the same way at 1440x900, 820x1180 and 390x844. It never sees the recording. It only judges what the browser paints.
+The verifier loads the original and each copy the same way at 1440x900, 820x1180 and 390x844. It never sees the recording. The scroll script starts when a copy is as old as the original was, so that things on a timer are compared at the same moment. It only judges what the browser paints.
 
 - **Pixels:** the share of equal pixels in full-page screenshots, compared with pixelmatch at threshold 0.1. A difference in page height counts as wrong pixels. pixelmatch does not count pixels it recognises as edge smoothing.
 - **Motion:** the share of passed checks. While the same scroll script runs on both sides, opacity, transform, filter, clip-path, colours, position, visibility and text are read on every frame. Then the same elements are pointed at and the same buttons are pressed on both sides. The checks compare the resting state at each step, the duration and shape of each movement, the speed and range of each loop, and for things on a timer what is shown and for how long.
