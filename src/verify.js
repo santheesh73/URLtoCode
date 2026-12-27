@@ -27,8 +27,7 @@ async function observe(browser, viewport, url, { script, targets, sample, option
     if (only) {
       await context.route((u) => u.origin !== only && /^(https?|wss?):$/.test(u.protocol), (route) => { foreign.add(new URL(route.request().url()).host); return route.abort(); });
     }
-    if (sample) await context.addInitScript(`${inject('sampler')};window.__sampler.start();`);
-    else await context.addInitScript(inject('sampler'));
+    await context.addInitScript(`${inject('sampler')};window.__sampler.start();`);
     const page = await context.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     await open(page, url, options.timeout);

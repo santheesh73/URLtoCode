@@ -89,7 +89,7 @@ thead th { font-weight: 600; color: var(--soft); }
 
 @media (max-width: 860px) {
   .desk { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .main { margin: 0 -16px; }
+  .desk .main { margin: 0 -16px; }
 }
 @media (max-width: 480px) {
   .scores td, .scores th { font-size: .9375rem; white-space: normal; padding-right: 8px; }

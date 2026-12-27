@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { buildMirror } from '../src/build.js';
 import { cssRefs, parseSrcset, rewriteCss, rewriteModule } from '../src/rewrite.js';
 import { percent } from '../src/report.js';
 import { Store, insideRoot, localPath } from '../src/store.js';
@@ -46,4 +50,19 @@ test('scores are rounded down', () => {
   assert.equal(percent(1), 100);
   assert.equal(percent(0.57), 57);
   assert.equal(percent(null), null);
+});
+
+test('the mirror keeps the desktop page whichever screen was answered first', async () => {
+  const url = 'https://a.test/';
+  const html = (word) => ({ body: Buffer.from(`<!doctype html><html><head><title>${word}</title></head><body><${word}></${word}></body></html>`), contentType: 'text/html' });
+  const store = new Store();
+  for (const word of ['aside', 'main']) store.add(url, html(word).body, 'text/html');
+  store.get(url).document = true;
+  store.assign('https://a.test');
+  const out = await mkdtemp(path.join(tmpdir(), 'twinframe-'));
+  try {
+    await buildMirror(store, [{ finalUrl: url, views: { desktop: { document: html('main') }, tablet: { document: html('main') }, mobile: { document: html('aside') } } }], out);
+    assert.match(await readFile(path.join(out, 'index.html'), 'utf8'), /<main>/);
+    assert.match(await readFile(path.join(out, '_twin/mobile/index.html'), 'utf8'), /<aside>/);
+  } finally { await rm(out, { recursive: true, force: true }); }
 });

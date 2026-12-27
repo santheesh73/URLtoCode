@@ -81,8 +81,9 @@ export async function buildMirror(store, pages, root) {
       const isModule = /\b(import|export)\b/.test(source);
       await write(file, isModule ? rewriteModule(source, entry.url, (abs) => (store.get(abs) ? link(abs) : null)) : entry.body);
     } else if (entry.document) {
-      const main = parseHtml(decodeText(entry));
+      // The store holds whichever screen was answered first, so each screen's own answer is used instead.
       const views = pages.find((p) => p.finalUrl === entry.url)?.views;
+      const main = parseHtml(decodeText({ ...entry, ...views?.desktop.document }));
       const own = {};
       for (const size of ['tablet', 'mobile']) {
         const other = views?.[size].document;
