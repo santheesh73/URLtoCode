@@ -40,6 +40,7 @@ node bin/twinframe.js https://your-site.example/
 | `--no-verify` | Skip the comparison with the original |
 | `--no-baseline` | Skip comparing the original with itself |
 | `--repair` | Try to fix what the comparison finds. See [Repair](#repair) |
+| `--react` | Also write a Vite project with React components. See [React project](#react-project) |
 | `--export css,gsap,motion` | Also write the motion as code. See [Take the motion with you](#take-the-motion-with-you) |
 | `--headed` | Show the browser |
 | `--channel NAME` | Use an installed browser, for example `chrome` |
@@ -136,6 +137,30 @@ The report shows them as a sheet.
 - Durations and easings come from the recorded motion, so `--mode mirror` has none.
 - Fonts are listed with their source. **Check the licence of a font before you use it.**
 
+## React project
+
+```bash
+node bin/twinframe.js https://your-site.example/ --react
+```
+
+`--react` also writes a Vite project into the folder `react`, made from the rebuild. Then, in that folder:
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+- **Components:** each landmark and section is a file in `src/components`, named after its id, landmark or heading. Siblings that are built the same become one component with a data array.
+- **CSS:** the original stylesheets, unchanged except that a value which is exactly a design token becomes its variable.
+- **Motion:** `src/motion.jsx` plays what Motion for React can. Clicks, timers, changing text, class changes and instant changes stay with the small runtime in `public/_twin`. CSS transitions and keyframes stay in the CSS.
+- **Unsplit parts:** where similar elements could not become one component, the report says why.
+- Forms stay switched off, password and card fields cannot be typed into, and the page still tells search engines to stay away.
+
+The run does not build or score the project. The test suite does: on every test site it has to come within 0.5 points of the rebuild on pixels and 3 points on motion.
+
 ## Let a coding agent ask
 
 `twinframe mcp` is an MCP server over stdio. A coding agent can copy a page with it, ask how the page moves and which design it uses, and take the code.
@@ -228,4 +253,4 @@ What the comparison leaves out:
 npm test
 ```
 
-The tests copy local sites (GSAP, plain CSS with AOS, Motion for React, and one with menus, timers, a canvas and a frame) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Exported code is played on a blank page and compared with the original frame by frame. Expect about 20 minutes.
+The tests copy local sites (GSAP, plain CSS with AOS, Motion for React, one with menus, timers, a canvas and a frame, and one with a known palette and scale) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Exported code is played on a blank page and compared with the original frame by frame. The React projects are installed from the npm registry, built and compared as well, so the tests need a network connection. Expect about 45 minutes.

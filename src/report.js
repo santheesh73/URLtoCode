@@ -129,12 +129,13 @@ async function writeExports(dir, pages, models, formats) {
   }
 }
 
-export async function buildReport({ dir, input, store, pages, builds, checks, problem, repairs = null, tokens = null, options, seconds }) {
+export async function buildReport({ dir, input, store, pages, builds, checks, problem, repairs = null, tokens = null, react = null, options, seconds }) {
   const models = pages.map((page) => Object.fromEntries(Object.entries(page.views).filter(([, v]) => v.motion).map(([size, v]) => [size, motionModel(v, size)])));
   const report = {
     tool: 'TwinFrame', url: input, created: new Date().toISOString(), seconds, problem, builds, files: store.entries.size,
     repair: repairs && { ...repairs, log: repairs.log.map((e) => ({ ...e, before: fine(e.before), after: fine(e.after) })), before: fine(repairs.before), after: fine(repairs.after) },
     tokens: tokens && { ...tokens, easings: tokens.easings.map((t) => ({ ...t, curve: curve({ easing: t.value }) })), files: tokenFiles(tokens) },
+    react,
     options: { mode: options.mode, pages: options.pages, fast: options.fast, verify: options.verify, baseline: options.baseline },
     pages: pages.map((page, i) => {
       const check = checks?.[i];

@@ -477,6 +477,8 @@ const PERCENTS = Array.from({ length: 25 }, (_, i) => i * 0.05);
 function analyse(recording, before = null, sampled = false) {
   const votes = { before, now: new Map() };
   const { els, vh } = recording;
+  // While wide content makes a phone zoom out, innerHeight grows. Some scripts measure by it, others by the true screen.
+  const screen = recording.scroller ? vh : recording.screen ?? vh;
   const ready = recording.ready ?? 0;
   const base = els.map((e) => e?.base ?? {});
   const alive = (id) => Boolean(els[id]);
@@ -516,8 +518,10 @@ function analyse(recording, before = null, sampled = false) {
     if (el.place.fixed) return { y: Math.round(hi) };
     const choices = [];
     const consider = (target, place, edge, view, offset, cost) => {
-      const y = place.top + edge * place.h + offset - view * vh;
-      if (y >= lo - 1.5 && y <= hi + 1.5) choices.push({ target, edge, view, offset, cost: cost + Math.abs(y - middle) / (hi - lo + 1) });
+      for (const tall of new Set([screen, vh])) {
+        const y = place.top + edge * place.h + offset - view * tall;
+        if (y >= lo - 1.5 && y <= hi + 1.5) choices.push({ target, edge, view, offset, ...(tall !== vh ? { steady: true } : {}), cost: cost + (tall === screen ? 0 : 1) + Math.abs(y - middle) / (hi - lo + 1) });
+      }
     };
     for (const v of PERCENTS) consider(id, el.place, 0, v, 0, 0);
     for (const e of [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1]) consider(id, el.place, e, 1, 0, 1);
@@ -525,7 +529,7 @@ function analyse(recording, before = null, sampled = false) {
     consider(id, el.place, 1, 0, 0, 1);
     el.parents.forEach((p, i) => { if (!p.fixed) for (const v of PERCENTS) consider(p.path, p, 0, v, 0, 2 + i); });
     // A page tends to use one rule for most of its reveals, so a rule that explains several of them is the better guess.
-    const rule = (c) => (c.edge === 1 && c.view === 0 ? 'left' : `${c.edge}|${c.view.toFixed(2)}|${c.offset}`);
+    const rule = (c) => (c.edge === 1 && c.view === 0 ? 'left' : `${c.edge}|${c.view.toFixed(2)}|${c.offset}|${c.steady ?? ''}`);
     for (const key of new Set(choices.map(rule))) votes.now.set(key, (votes.now.get(key) || 0) + 1);
     for (const c of choices) c.cost -= Math.min(5, (votes.before?.get(rule(c)) ?? 1) - 1) * 0.7;
     choices.sort((a, b) => a.cost - b.cost);

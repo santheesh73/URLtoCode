@@ -68,9 +68,11 @@ const points = (list) => (p) => {
   steps: 'const steps = (n) => (p) => (p >= 1 ? 1 : Math.floor(p * n) / n);',
   line: `const layoutTop = (el) => { let y = 0; for (let n = el.closest(':not(svg, svg *)'); n; n = n.offsetParent) y += n.offsetTop; return y; };
 // The scroll position at which a point of an element reaches a height of the screen. Transforms do not count.
-const lineOf = (el, { target, y, edge = 0, offset = 0, view = 1 }) => {
+const lineOf = (el, { target, y, edge = 0, offset = 0, view = 1, steady }) => {
   const from = (target && document.querySelector(target)) || el;
-  return Math.min(y ?? layoutTop(from) + edge * (from.offsetHeight || 0) + offset - view * innerHeight, document.documentElement.scrollHeight - innerHeight);
+  // A phone that zooms out for wide content makes innerHeight larger than its screen.
+  const tall = steady ? document.scrollingElement.clientHeight : innerHeight;
+  return Math.min(y ?? layoutTop(from) + edge * (from.offsetHeight || 0) + offset - view * tall, document.documentElement.scrollHeight - innerHeight);
 };`,
 };
 HELPERS.reveal = `// Adds the class "is-in" to elements when they are reached.
@@ -106,7 +108,7 @@ function useReached(ref, { enter, leave, once }) {
 const KEYWORDS = { ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1] };
 const numbers = (css) => KEYWORDS[css] ?? /^cubic-bezier\((.*)\)$/.exec(css)?.[1].split(',').map(Number);
 /** A trigger line for the helper lineOf(). `self` stands for the element itself. */
-const lineArgs = (t, self) => t && ('y' in t ? t : { target: t.target === 'self' ? self : t.target, edge: t.edge || undefined, offset: t.offset || undefined, view: t.view });
+const lineArgs = (t, self) => t && ('y' in t ? t : { target: t.target === 'self' ? self : t.target, edge: t.edge || undefined, offset: t.offset || undefined, view: t.view, steady: t.steady });
 const pointList = (css) => linearStops(css).map(([x, y]) => [num(x * 100), num(y)]);
 
 /** An easing that a script library has no name for. */
@@ -528,7 +530,7 @@ function motionOf(group) {
     else {
       const { enter, leave } = reveal;
       const flat = entrance.keyframes.every((f) => !f.transform || transformParts(f.transform).every((p) => p.name === 'translateX'));
-      const simple = enter.target === 'self' && !enter.offset && flat && (!many || reveal.each) && (!leave || (leave.target === 'self' && leave.edge === 1 && !leave.view && !leave.offset)) && !Object.keys(back).length;
+      const simple = enter.target === 'self' && !enter.offset && !enter.steady && flat && (!many || reveal.each) && (!leave || (leave.target === 'self' && leave.edge === 1 && !leave.view && !leave.offset)) && !Object.keys(back).length;
       if (simple) props.push(`whileInView={${js(shown)}}`, `viewport={${js({ once: reveal.once, ...(enter.edge ? { amount: enter.edge } : {}), ...(enter.view === 1 ? {} : { margin: `0px 0px -${num((1 - enter.view) * 100)}% 0px` }) })}}`, `transition={${js(whole)}}`);
       else {
         needs.add('line').add('useReached').add('useRef').add('useState').add('useEffect');
@@ -549,13 +551,14 @@ function motionOf(group) {
     else if (Object.keys(shown).length) no('The hover of a parent and another animation need two elements in Motion.', 'gsap');
     else { props.shift(); props.push(`variants={{ rest: ${js(initial)}, hover: ${goal} }}`); }
   }
-  if (Object.keys(style).length) props.push(`style={${js(style)}}`);
-  const element = (tag, list, args = '{...props}') => `    <${tagOf(tag)}\n${[...list, args].map((p) => `      ${p}`).join('\n')}\n    />`;
+  // The style comes last and keeps what the element is given, because it would be lost otherwise.
+  const last = Object.keys(style).length ? [`style={${js(style).replace('{ ', '{ ...props.style, ')}}`] : [];
+  const element = (tag, list, after = []) => `    <${tagOf(tag)}\n${[...list, '{...props}', ...after].map((p) => `      ${p}`).join('\n')}\n    />`;
   const text = [...group.flatMap(describe), ...(many ? [`Use it ${target.count} times, with index 0 to ${target.count - 1}${target.each.every((s) => s[0] === '#') ? ` and the ids ${target.each.map((s) => s.slice(1)).join(', ')}` : ''}.`] : [])].map((l) => `// ${clean(l)}`);
   const fn = (title, args, body, hooks_ = []) => `export function ${title}(${args}) {\n${hooks_.map((h) => `  ${h}\n`).join('')}  return (\n${body}\n  );\n}`;
-  const code = [text.join('\n') + '\n' + fn(name, many ? '{ index = 0, ...props }' : 'props', element(target.tag, [...nameProps(target), ...props]), hooks)];
+  const code = [text.join('\n') + '\n' + fn(name, many ? '{ index = 0, ...props }' : 'props', element(target.tag, [...nameProps(target), ...props], last), hooks)];
   if (outer) code.push(`// ${name} has to be inside this element.\n${fn(`${name}Area`, 'props', element(hover.trigger.tag, [...nameProps(hover.trigger), 'initial="rest"', 'animate="rest"', 'whileHover="hover"']))}`);
-  return { needs, js: code.join('\n') };
+  return { needs, js: code.join('\n'), name, outer: Boolean(outer) };
 }
 
 // ---- files -------------------------------------------------------------------------------------------------------
@@ -598,6 +601,27 @@ export function animationCode(a, format, all = [a]) {
   return { code: script ? `<style>\n${css}</style>\n<script>\n${script}</script>\n` : css };
 }
 
+/** Animations of one screen size, those of the same elements together. `left` gets what the format cannot do. */
+function group(animations, format, left) {
+  const write = format === 'css' ? cssOf : motionOf;
+  const groups = [];
+  for (const a of animations) {
+    const part = attempt(write, [a]);
+    if (part.unsupported) { left.push({ a, ...animationCode(a, format, animations) }); continue; }
+    const mates = groups.find((g) => g.paths === a.paths.join());
+    const both = mates && attempt(write, [...mates.list, a]);
+    if (both && !both.unsupported) { mates.list.push(a); mates.part = both; continue; }
+    // In CSS a second rule for the same element would silently switch the first one off.
+    const clash = format === 'css' && groups.find((g) => g.list.some((b) => switches(a) === switches(b) && b.paths.some((p) => a.paths.includes(p))));
+    if (clash) left.push({ a, unsupported: `It shares an element with ${clash.list[0].id}, and CSS can only hold one of them.`, suggest: 'gsap' });
+    else groups.push({ paths: a.paths.join(), list: [a], part });
+  }
+  return groups;
+}
+/** The components of Motion for React, with the animations each one plays. */
+export const motionComponents = (animations) => group(animations, 'motion', []);
+export { motionFile, raw, js, pascal, camel, clean };
+
 /** All animations of one screen size: { files: { name: text }, left: [{ id, reason, suggest }] }. */
 export function exportAll(animations, format) {
   const left = [];
@@ -605,20 +629,9 @@ export function exportAll(animations, format) {
   const leave = (a, { unsupported, suggest }) => left.push({ id: a.id, reason: unsupported, suggest });
   if (format === 'gsap') for (const a of animations) { const part = attempt(gsapOf, a, animations); if (part.unsupported) leave(a, part); else parts.push(part); }
   else {
-    const write = format === 'css' ? cssOf : motionOf;
-    const groups = [];
-    for (const a of animations) {
-      const part = attempt(write, [a]);
-      if (part.unsupported) { leave(a, animationCode(a, format, animations)); continue; }
-      const mates = groups.find((g) => g.paths === a.paths.join());
-      const both = mates && attempt(write, [...mates.list, a]);
-      if (both && !both.unsupported) { mates.list.push(a); mates.part = both; continue; }
-      // In CSS a second rule for the same element would silently switch the first one off.
-      const clash = format === 'css' && groups.find((g) => g.list.some((b) => switches(a) === switches(b) && b.paths.some((p) => a.paths.includes(p))));
-      if (clash) leave(a, { unsupported: `It shares an element with ${clash.list[0].id}, and CSS can only hold one of them.`, suggest: 'gsap' });
-      else groups.push({ paths: a.paths.join(), list: [a], part });
-    }
-    parts.push(...groups.map((g) => g.part));
+    const rest = [];
+    parts.push(...group(animations, format, rest).map((g) => g.part));
+    for (const { a, ...why } of rest) leave(a, why);
   }
   const missing = left.map((l) => clean(`Left out: ${l.id}. ${l.reason}${l.suggest ? ` Use ${FORMATS[l.suggest]} instead.` : ''}`));
   const files = {};

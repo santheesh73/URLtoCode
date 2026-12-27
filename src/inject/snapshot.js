@@ -63,9 +63,31 @@
     return [...attrs].map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('');
   }
 
+  // JSX drops line breaks and spaces between elements. For each run of text this says what they are worth:
+  // 0 nothing, 1 a space, 2 every character. A run ends at an element, because scripts and comments are left out.
+  let spaces = '';
+  function worth(run, node, before, after) {
+    const host = node.nodeType === Node.ELEMENT_NODE ? node : node.host;
+    if (!host.isConnected) return 1;
+    const style = getComputedStyle(host);
+    if (!/^(collapse|)$/.test(style.whiteSpaceCollapse ?? '')) return 2;
+    if (run.some((t) => t.data.trim())) return 1;
+    if (/flex|grid|^table(-row|-row-group)?$/.test(style.display)) return 0;
+    const range = document.createRange();
+    const inline = (el) => el && /^(inline|contents|ruby)/.test(getComputedStyle(el).display);
+    return inline(before) || inline(after) || run.some((t) => { range.selectNode(t); return range.getClientRects().length > 0; }) ? 1 : 0;
+  }
   async function children(node) {
     let out = '';
-    for (const child of node.childNodes) out += await serialise(child, node);
+    let run = [];
+    let before = null;
+    const flush = (after) => { if (run.length && !RAW.has(node.localName)) spaces += worth(run, node, before, after); run = []; };
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE && child.data) run.push(child);
+      else if (child.nodeType === Node.ELEMENT_NODE && !gone(child)) { flush(child); before = child; }
+      out += await serialise(child, node);
+    }
+    flush(null);
     return out;
   }
   async function serialise(node, parent) {
@@ -102,10 +124,11 @@
   const html = document.documentElement;
   const open = async (el) => `<${el.localName}${await attributes(el)}>`;
   const head = await children(document.head) + adopted(document);
+  spaces = '';
   const body = document.body ? await open(document.body) + await children(document.body) + `</${document.body.localName}>` : '<body></body>';
   return {
     doctype: document.compatMode === 'BackCompat' ? '' : '<!DOCTYPE html>',
     html: `${await open(html)}<head>${head}</head>${body}</html>`,
-    base: document.baseURI, title: document.title, stills, reels, warnings: [...new Set(warnings)],
+    base: document.baseURI, title: document.title, spaces, stills, reels, warnings: [...new Set(warnings)],
   };
 })()

@@ -161,7 +161,7 @@
     const el = byId.get(t.target);
     if (!el) return 0;
     const { top, height } = place(el);
-    return Math.min(top + t.edge * height + t.offset - t.view * innerHeight, maxScroll());
+    return Math.min(top + t.edge * height + t.offset - t.view * (t.steady ? document.scrollingElement.clientHeight : innerHeight), maxScroll());
   }
 
   function run({ tracks }) {

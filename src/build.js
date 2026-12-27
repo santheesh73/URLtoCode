@@ -199,11 +199,13 @@ function replay(motion, name, fix) {
   return { init, tracks, ...(clicks.length ? { clicks } : {}), ...(motion.scroller ? { scroller: ref(motion.scroller) } : {}) };
 }
 
+/** Writes the rebuild and returns what it was made of, for the React export. */
 export async function buildRebuild(store, pages, root) {
   const write = writer(root);
   await mkdir(root, { recursive: true });
   const used = new Set();
   const cssTexts = [];
+  const outputs = [];
 
   for (const page of pages) {
     const file = store.pathOf(page.finalUrl);
@@ -343,7 +345,7 @@ export async function buildRebuild(store, pages, root) {
       variants[size === 'desktop' ? 'desktop' : size] = { ...variants[size], data };
     }
     page.variants = Object.fromEntries(['tablet', 'mobile'].map((s) => [s, variants[s].same ? 'attributes' : 'own body']));
-    page.output = { file, folder, variants, $: docs.desktop };
+    outputs.push({ page, file, folder, variants, docs, $: docs.desktop, data: (size, motion) => ({ size, ...replay(motion, (path_) => name(path_, size), fixer(page.views[size].snapshot.base, file)) }) });
   }
 
   const written = new Set();
@@ -362,13 +364,12 @@ export async function buildRebuild(store, pages, root) {
   }
 
   const limits = breakpoints(cssTexts);
-  for (const page of pages) {
-    const { file, folder, variants, $ } = page.output;
-    delete page.output;
+  for (const { page, file, folder, variants, $ } of outputs) {
     for (const size of ['desktop', 'tablet', 'mobile']) await write(`${folder}/motion.${size}.js`, motionFile(variants[size].data));
     seal($, file, page.finalUrl, 'rebuild', `<script src="${relativeLink(file, '_twin/runtime.js')}" data-base="${relativeLink(file, folder)}" data-tablet="${limits.tablet}" data-mobile="${limits.mobile}"></script>`);
     await write(file, $.html());
   }
   await write('_twin/runtime.js', inject('runtime'));
   await finish(write, root, store, pages);
+  return outputs;
 }

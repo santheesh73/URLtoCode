@@ -191,7 +191,7 @@ export function motionModel({ motion, snapshot }, size) {
   const pathOf = (id) => (typeof id === 'string' ? id : els[id].path);
   const list = [];
   const why = new Map();
-  const point = (t, own) => (t && ('y' in t ? { y: t.y } : { target: pathOf(t.target) === own ? 'self' : pathOf(t.target), edge: t.edge, offset: t.offset, view: t.view }));
+  const point = (t, own) => (t && ('y' in t ? { y: t.y } : { target: pathOf(t.target) === own ? 'self' : pathOf(t.target), edge: t.edge, offset: t.offset, view: t.view, ...(t.steady ? { steady: true } : {}) }));
 
   const add = (source, ids, type, spec, more = {}) => {
     const move = movement(spec);

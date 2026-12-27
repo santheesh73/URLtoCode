@@ -29,5 +29,5 @@ One phase at a time. Each ends with the full test run, a comparison with BASELIN
    - New: `src/inject/styles.js` (computed styles), `src/tokens.js`, `test/tokens.test.js`, `test/fixtures/tokens/`.
    - Changed: `src/capture.js`, `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `src/mcp.js`, README.
 5. **React export**
-   - New: `src/react.js`, `test/react.test.js`. Vite and React are dependencies of the generated project, and dev dependencies here for its test.
+   - New: `src/react.js`, `test/react.test.js`. Vite and React are dependencies of the generated project only. Its test installs them from the registry.
    - Changed: `src/pipeline.js`, `src/report.js`, `bin/twinframe.js`, README.

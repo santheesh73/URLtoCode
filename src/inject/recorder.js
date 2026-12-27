@@ -668,7 +668,7 @@
   };
 
   tf.log = () => ({
-    vh, scroller: scroller && tf.pathOf(scroller), content, max: maxScroll(), ready: tf.ready, end: tf.end, events, waapi, native, first, places, loops: [...loops], timers: [...timers], hovers, inputs, entries, truncated: events.length >= MAX_EVENTS,
+    vh, screen: (document.scrollingElement ?? document.documentElement).clientHeight, scroller: scroller && tf.pathOf(scroller), content, max: maxScroll(), ready: tf.ready, end: tf.end, events, waapi, native, first, places, loops: [...loops], timers: [...timers], hovers, inputs, entries, truncated: events.length >= MAX_EVENTS,
   });
   tf.describe = (names) => {
     observer.disconnect();

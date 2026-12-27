@@ -159,6 +159,13 @@ function sample(group, t) {
   else if (group === 'easings') { const line = curve(t.curve); if (line) el.append(line); } else return null;
   return el;
 }
+function react(r) {
+  if (!r) return null;
+  return h('section', { class: 'block' }, h('h3', {}, 'React project'),
+    h('p', {}, `The folder "react" holds a Vite project with ${r.components} component files. Motion for React plays ${r.animations} recovered movements over all screen sizes, and the small runtime plays ${r.runtime} others. This run did not build it or compare it with the original, so it has no score of its own.`),
+    r.notes.length ? h('ul', {}, r.notes.map((n) => h('li', {}, n))) : null);
+}
+
 function tokens(t) {
   if (!t) return null;
   const uses = ({ uses: u }) => { const n = Math.max(...Object.values(u)); return `${n} ${n === 1 ? 'use' : 'uses'}`; };
@@ -220,7 +227,7 @@ export function renderReport(root, report, { base = '', actions = null } = {}) {
       h('header', { class: 'report-head' }, h('h2', {}, page.title || page.url), h('p', {}, h('a', { href: page.url, rel: 'noreferrer' }, page.url)),
         h('p', {}, `Copied ${new Date(report.created).toLocaleString()} in ${report.seconds} s. ${report.files} files.`), actions),
       report.pages.length > 1 ? h('div', { class: 'controls' }, (() => { const s = select('Page', report.pages.map((p, i) => [i, p.url]), (e) => draw(Number(e.target.value))); s.querySelector('select').value = index; return s; })()) : null,
-      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), repairs(report.repair, index), tokens(report.tokens), remarks(page),
+      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), repairs(report.repair, index), tokens(report.tokens), react(report.react), remarks(page),
     ].filter(Boolean));
   };
   draw(0);

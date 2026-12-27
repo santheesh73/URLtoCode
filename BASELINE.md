@@ -90,3 +90,31 @@ Same table, clean clone. The full run passed 86 of 87 tests in 2084 s. The one t
 | interact | original vs. itself | 99.63 / 100 | 99.96 / 100 | 100 / 100 |
 | | mirror | 99.99 / 100 | 99.80 / 100 | 100 / 100 |
 | | rebuild | 99.98 / 100 | 99.71 / 100 | 100 / 100 |
+
+## After phase 5, React export
+
+Same table, clean clone, 95 of 95 tests passed in 2632 s.
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | original vs. itself | 99.99 / 100 | 99.99 / 100 | 99.97 / 100 |
+| | mirror | 99.99 / 100 | 99.99 / 100 | 99.99 / 100 |
+| | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | original vs. itself | 100 / 100 | 99.93 / 100 | 100 / 100 |
+| | mirror | 100 / 100 | 99.94 / 100 | 100 / 100 |
+| | rebuild | 99.93 / 100 | 99.83 / 100 | 100 / 100 |
+
+The built React projects, each next to a rebuild made from the same recording:
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| | React | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | rebuild | 99.94 / 100 | 99.86 / 100 | 100 / **94.73** |
+| | React | 99.90 / 100 | 99.87 / 100 | 100 / 100 |
+
+**One unexplained number:** the interact rebuild had 94.73 on mobile motion in that one comparison, below the target of 95, while the React project from the same recording had 100. The phone page has few checks, so a single one weighs about 5 points. It did not come back in 10 more comparisons, over 4 new recordings, and the cause is not known. The test did not print the mismatch and did not fail, because it only compared the two copies. It now also asks the rebuild for 99.5 and 95, and prints what differs.
+
+**Changed on the way:** while wide content makes a phone zoom out, `innerHeight` is larger than the screen. Reveal lines of scripts that measure by the true screen were stored as odd fractions, such as 65% for a line at 75%, and could start late. They are now stored against the true screen. The verifier was not changed.
