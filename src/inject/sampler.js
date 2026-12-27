@@ -24,6 +24,10 @@
     }
     return listen.call(this, type, ...rest);
   };
+  // Parts that a timer keeps rebuilding, such as a chat demo. What is inside comes and goes, so only the part itself is compared.
+  const busy = new Set();
+  const within = (el) => { for (let n = el.parentElement; n; n = n.parentElement) if (busy.has(n)) return true; return false; };
+  let resting = false; // loaded, and nobody has touched the page yet
   const waits = [];
   for (const name of ['setTimeout', 'setInterval']) {
     const set = window[name];
@@ -44,16 +48,21 @@
   const timed = new Set(); // series that change by themselves from time to time
   const now = () => document.timeline.currentTime ?? 0;
 
+  // Far outside the screen, where nobody sees what happens while the page loads.
+  const far = (el) => { const r = el.getBoundingClientRect(); return r.bottom < -100 || r.top > innerHeight + 100; };
+  const away = new Set();
   function collect() {
     stale = false;
     total = 0;
     for (let i = 0; i < roots.length; i++) {
       for (const el of roots[i].querySelectorAll(i ? '*' : 'body, body *')) {
         if (/^(script|noscript|style|template|br|link|meta|source|track|option)$/.test(el.localName)) continue;
+        if (busy.size && within(el)) continue;
         if (el.shadowRoot && !roots.includes(el.shadowRoot)) roots.push(el.shadowRoot);
         total++;
         if (watched.has(el) || rested.has(el) || watched.size + rested.size >= MOST) continue;
         (watched.size < LIMIT ? watched : rested).set(el, { style: getComputedStyle(el), series: PROPS.map(() => ({ t: [], v: [] })) });
+        if (!marks.length && far(el)) away.add(el);
       }
     }
   }
@@ -88,12 +97,15 @@
     raf(sample);
   }
   const sleep = (ms) => new Promise((r) => { timer(r, ms); });
+  // A delayed transition has not changed anything yet, but it is on its way.
+  const running = () => roots.some((r) => r.getAnimations().some((a) => a.playState === 'running' && a.timeline === document.timeline && a.effect.getComputedTiming().endTime !== Infinity && !(a.effect.target && busy.size && within(a.effect.target))));
   async function quiet(wait, cap) {
     const start = now();
     calmFrames = 0;
     await sleep(wait);
     // Counting frames as well keeps a stalled page from passing as a finished one.
-    while (now() - start < cap && (now() - lastChange < wait || calmFrames < wait / 40)) await sleep(30);
+    while (now() - start < cap && (now() - lastChange < wait || calmFrames < wait / 40 || running())) await sleep(30);
+    return now() - start < cap;
   }
   // Some pages keep the document still and scroll one large box.
   let box = null;
@@ -131,9 +143,10 @@
   const mark = async (name, act, wait, cap) => {
     const from = now();
     await act?.();
-    await quiet(wait, cap);
+    const calm = await quiet(wait, cap);
     sampleRest();
     marks.push({ name, from, to: now() });
+    return calm;
   };
 
   window.__sampler = {
@@ -168,6 +181,15 @@
       const hit = document.elementFromPoint(x, y);
       return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
     },
+    /** A touch without the hover colour that phones sometimes leave behind, which differs from one visit to the next. */
+    tap(path) {
+      const el = find(path);
+      const r = el.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerType: 'touch', pointerId: 9, isPrimary: true };
+      const inner = document.elementFromPoint(at.clientX, at.clientY) ?? el;
+      for (const type of ['pointerdown', 'pointerup']) inner.dispatchEvent(new PointerEvent(type, at));
+      inner.click();
+    },
     began: 0,
     begin() { this.began = now(); },
     async settled(name) {
@@ -183,7 +205,13 @@
     resume() { this.gap.push(now()); sampling = true; written = true; raf(sample); },
     start() {
       sampling = true;
-      new MutationObserver((records) => { written = true; if (records.some((r) => r.type === 'childList')) stale = true; }).observe(document, { childList: true, characterData: true, subtree: true });
+      new MutationObserver((records) => { written = true;
+        for (const r of records) {
+          if (r.type !== 'childList') continue;
+          stale = true;
+          if (resting && r.target instanceof Element && r.target !== document.body && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) busy.add(r.target);
+        }
+      }).observe(document, { childList: true, characterData: true, subtree: true });
       raf(sample);
     },
     positions() {
@@ -198,22 +226,24 @@
     },
     async run({ down, up }) {
       box = findBox();
-      await mark('load', null, 700, 6000);
+      const calm = await mark('load', null, 700, 6000);
       // Page scripts may start moving things long before this function is called.
       marks[0].from = 0;
+      for (const el of away) if (!far(el)) away.delete(el);
       // Whatever still changes after that is a loop. Loops must not hold up the scroll script.
       // The window is shorter than the quiet time above, so a movement that has just ended is never taken for a loop.
       const recent = now() - 650;
       for (const { series } of watched.values()) for (const s of series) if (s.t.filter((t) => t > recent).length > 12) loops.add(s);
       // The page has set itself an alarm, so something may happen without anyone touching the page.
       const alarm = Math.max(0, ...waits.filter((w) => w.at + w.wait > performance.now() - 500).map((w) => w.wait));
-      if (alarm) {
-        const from = now();
-        await sleep(alarm * 1.2 + 300);
-        const moved = () => [...watched.values()].flatMap(({ series }) => series.filter((s) => !loops.has(s) && s.t.at(-1) > from));
-        if (moved().length) await sleep(6000);
-        for (const s of moved()) timed.add(s);
-      }
+      const from = now();
+      resting = true;
+      await sleep(Math.max(calm ? 700 : 3000, alarm && alarm * 1.2 + 300));
+      const moved = () => [...watched.values()].flatMap(({ series }) => series.filter((s) => !loops.has(s) && s.t.at(-1) > from));
+      if (moved().length || busy.size) await sleep(calm ? 6000 : 12000);
+      resting = false;
+      for (const s of moved()) timed.add(s);
+      if (busy.size) for (const el of watched.keys()) if (within(el)) watched.delete(el);
       for (const y of down) await mark(`scroll to ${y}`, () => jump(y), 260, 3500);
       for (const y of up) await mark(`back to ${y}`, () => jump(y), 260, 3500);
       await quiet(500, 3000);
@@ -227,9 +257,9 @@
       }
       const elements = {};
       for (const [el, { series }] of [...watched, ...rested]) {
-        if (el.isConnected) elements[pathOf(el)] = { label: label(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
+        if (el.isConnected) elements[pathOf(el)] = { label: label(el), away: away.has(el), series: Object.fromEntries(PROPS.map((p, i) => [p, { ...series[i], loop: loops.has(series[i]), timed: timed.has(series[i]) }])) };
       }
-      return { marks, elements, gap: this.gap ?? null, sampled: watched.size + rested.size, total };
+      return { marks, elements, busy: [...busy].filter((el) => el.isConnected && !within(el)).map(pathOf), gap: this.gap ?? null, sampled: watched.size + rested.size, total };
     },
   };
 })();

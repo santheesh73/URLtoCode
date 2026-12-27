@@ -205,7 +205,8 @@
       } else views.push({ trigger, enter, leave, inside: false });
     }
 
-    const measure = () => { for (const v of views) { v.from = threshold(v.trigger.enter); v.to = threshold(v.trigger.leave); } };
+    let height = innerHeight;
+    const measure = () => { height = innerHeight; for (const v of views) { v.from = threshold(v.trigger.enter); v.to = threshold(v.trigger.leave); } };
     const write = (track, y) => {
       const { points, el, prop } = track;
       let i = points.findIndex(([at]) => at > y);
@@ -229,6 +230,8 @@
       tick();
     };
     const update = () => {
+      // A phone zooms out a little while wide content is in view, without telling anyone.
+      if (innerHeight !== height) measure();
       const y = pos() + 0.5;
       for (const s of steps) {
         if (!s.el) continue;

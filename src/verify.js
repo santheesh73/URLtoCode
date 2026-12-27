@@ -77,7 +77,7 @@ async function interact(context, page, viewport, { hover, click }) {
     for (const name of [`pressing ${label}`, `pressing ${label} again`]) {
       const spot = await ask('aim', at);
       if (!spot) { await ask('missed', name); continue; }
-      await mouse(name, () => (viewport === 'mobile' ? page.touchscreen.tap(spot.x, spot.y) : page.mouse.click(spot.x, spot.y)));
+      await mouse(name, () => (viewport === 'mobile' ? ask('tap', at) : page.mouse.click(spot.x, spot.y)));
     }
   }
 }
@@ -223,7 +223,7 @@ function stays(s, { marks, gap }) {
   });
   // A value seen once may be a hiccup of the machine. What repeats is the show.
   const seen = [...all].map(([v, list]) => ({ v, ms: list.sort((a, b) => a - b)[list.length >> 1], often: list.length > 1 }));
-  return { seen, sure: seen.some((x) => x.often) ? seen.filter((x) => x.often) : seen };
+  return { seen, sure: seen.filter((x) => x.often) };
 }
 
 export function compareMotion(original, copy) {
@@ -276,6 +276,8 @@ export function compareMotion(original, copy) {
         const active = (s, m) => s.t.some((t, k) => k > 0 && t >= m.from - 1 && t <= m.to + 1);
         const ok = sameValue(prop, p, q);
         if (!ok || active(x, mark) || active(y, other)) count('rest', ok, () => ({ ...base, where: mark.name, original: p, copy: q }));
+        // Whether scripts are faster than the first frame differs from one visit to the next. Outside the screen nobody sees it.
+        if (mark.name === 'load' && a.away && b.away) return;
         const [m, n] = [movements(prop, x, mark), movements(prop, y, other)];
         for (let k = 0; k < Math.max(m.length, n.length); k++) {
           const tell = (v) => (v ? `${Math.round(v.duration)} ms, ${v.from} to ${v.to}` : 'no movement');
@@ -289,6 +291,10 @@ export function compareMotion(original, copy) {
         }
       });
     }
+  }
+  for (const at of new Set([...original.busy ?? [], ...copy.busy ?? []])) {
+    const [p, q] = [original, copy].map((s) => (s.busy.includes(at) ? 'is rebuilt by a timer' : 'stands still'));
+    count('loop', p === q, () => ({ element: (original.elements[at] ?? copy.elements[at])?.label ?? at, path: at, prop: 'content', where: 'on a timer', original: p, copy: q }));
   }
   original.marks.forEach((mark, i) => {
     if (copy.marks[i] && Boolean(mark.missed) !== Boolean(copy.marks[i].missed)) count('rest', false, () => ({ element: mark.name, path: '', prop: 'reachable', where: mark.name, original: mark.missed ? 'no' : 'yes', copy: mark.missed ? 'yes' : 'no' }));

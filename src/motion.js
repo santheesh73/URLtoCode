@@ -437,7 +437,7 @@ function refineCorners(points) {
   return out;
 }
 
-/** Finds where a list of [time, what] starts to repeat itself: { from, length, every }. */
+/** Finds where a list of [time, what] starts to repeat itself: { from, length, every, seen }. */
 export function findCycle(list) {
   for (let length = 1; length <= list.length - 2; length++) {
     for (let from = 0; from <= Math.min(list.length - length - 2, list.length / 2); from++) {
@@ -448,7 +448,7 @@ export function findCycle(list) {
         gaps.push(list[i + length][0] - list[i][0]);
       }
       const every = gaps.reduce((a, b) => a + b, 0) / gaps.length;
-      if (same && gaps.every((g) => Math.abs(g - every) < Math.max(80, every * 0.04))) return { from, length, every: roundTo(every, [500, 100, 50], every * 0.004) };
+      if (same && gaps.every((g) => Math.abs(g - every) < Math.max(80, every * 0.04))) return { from, length, every: roundTo(every, [500, 100, 50], every * 0.004), seen: gaps.length };
     }
   }
   return null;
@@ -474,6 +474,8 @@ function analyse(recording, before = null) {
   const init = new Map();
   const tracks = [];
   const notes = [];
+  // What scripts set up at once when the page is ready was never seen in its old state.
+  const setup = Math.min(ready + 40, ...recording.events.filter((e) => e[0] >= ready).slice(0, 1).map((e) => e[0]));
   const start = (id) => { if (!init.has(id)) init.set(id, { style: {}, class: {} }); return init.get(id); };
 
   // ---- triggers -------------------------------------------------------------------------------------------------
@@ -487,8 +489,17 @@ function analyse(recording, before = null) {
     return [Math.max(0, change.y - 25), change.y];
   }
   /** Expresses a scroll position as "this point of the element reaches this height of the screen". */
-  function threshold(id, [lo, hi]) {
+  function threshold(id, [lo, hi], t) {
     const el = els[id];
+    const seen = (recording.entries ?? []).filter((e) => alive(e.id) && e.t <= t + 5 && e.t > t - 60 && !els[e.id].place.fixed).sort((a, b) => (b.id === id) - (a.id === id));
+    for (const e of seen) {
+      for (const edge of e.edges) {
+        const offset = Math.round(e.offset * 10) / 10;
+        // Where the line was at that moment. The page may have grown since.
+        const y = e.top + edge * e.h + offset - e.view * e.vh;
+        if (y >= hi - 125 && y <= hi + 3) return { target: e.id, edge: Number(edge.toFixed(4)), view: Number(e.view.toFixed(4)), offset };
+      }
+    }
     const middle = (lo + hi) / 2;
     if (el.place.fixed) return { y: Math.round(hi) };
     const choices = [];
@@ -644,10 +655,10 @@ function analyse(recording, before = null) {
   }
   for (const list of stops.values()) {
     const [leader] = list;
-    const at = threshold(leader.id, range(leader.id, leader.m));
+    const at = threshold(leader.id, range(leader.id, leader.m), leader.m.start);
     for (const v of list) {
       const wait = v.m.start - leader.m.start;
-      const own = wait > 40 ? null : v === leader ? at : threshold(v.id, range(v.id, v.m));
+      const own = wait > 40 ? null : v === leader ? at : threshold(v.id, range(v.id, v.m), v.m.start);
       v.delay = wait > 40 ? Math.round(wait) : 0;
       v.trigger = { on: 'view', enter: own ?? at };
       if (v.leave) v.trigger.leave = threshold(v.id, range(v.id, v.leave));
@@ -692,6 +703,7 @@ function analyse(recording, before = null) {
 
   // ---- single changes --------------------------------------------------------------------------------------------
   const sets = new Map();
+  const leads = new Map();
   const collect = (id, change, put) => {
     const key = `${id}|${change.t}|${change.phase}`;
     if (!sets.has(key)) sets.set(key, { id, change, style: {}, class: {}, was: { style: {}, class: {} } });
@@ -704,7 +716,7 @@ function analyse(recording, before = null) {
     let stored = false;
     for (const c of changes) {
       if (passive(c.phase) || (timers.has(id) && !isLoad(c))) continue;
-      if (isLoad(c) && c.t < ready && !stored) { state = c.on; continue; }
+      if (isLoad(c) && (c.t < ready || c.t <= setup) && !stored) { state = c.on; continue; }
       if (!stored) { start(id).class[name] = state; stored = true; }
       collect(id, c, (s) => { s.class[name] = c.on; s.was.class[name] = !c.on; });
     }
@@ -724,7 +736,13 @@ function analyse(recording, before = null) {
       if (alive(target) && !wild(id)) tracks.push({ type: 'set', ids: [id], ...what, delay: wait(change, change.t), trigger: { on: 'hover', target }, back: out && { style: out.style, class: out.class } });
     } else if (isDown(change)) {
       const undo = pairUp(s);
-      const enter = threshold(id, range(id, change));
+      const lead = leads.get(`${id}|${change.phase}|${change.step}`);
+      if (lead && !undo) {
+        // The element changed just before. This is the end of the same effect, such as cleaning up.
+        tracks.push({ type: 'set', ids: [id], ...what, delay: Math.round(change.t - lead.from), trigger: lead.trigger });
+        continue;
+      }
+      const enter = threshold(id, range(id, change), change.t);
       const byView = enter.view > 0.05 && Object.keys(s.class).length > 0;
       if (undo && !byView) {
         if (!steps.has(id)) steps.set(id, []);
@@ -732,6 +750,7 @@ function analyse(recording, before = null) {
       } else {
         const trigger = { on: 'view', enter, once: !undo };
         if (undo && isDown(undo.change)) { trigger.leave = threshold(id, range(id, undo.change)); used.add(undo); }
+        if (trigger.once) leads.set(`${id}|${change.phase}|${change.step}`, { from: change.t, trigger });
         tracks.push({ type: 'set', ids: [id], ...what, delay: 0, trigger, back: undo && { style: s.was.style, class: s.was.class } });
       }
     }
@@ -764,7 +783,7 @@ function analyse(recording, before = null) {
     for (const list of groups.values()) {
       const [c] = list;
       const previous = s.changes[s.changes.indexOf(c) - 1]?.v ?? s.initial;
-      if (isDown(c)) put(list, previous, c.t, { on: 'view', enter: threshold(s.id, range(s.id, c)), once: true });
+      if (isDown(c)) put(list, previous, c.t, { on: 'view', enter: threshold(s.id, range(s.id, c), c.t), once: true });
       else if (c.phase === 'hover-in' && alive(recording.hovers[c.step])) put(list, previous, c.t, { on: 'hover', target: recording.hovers[c.step] }, { style: { [s.name]: previous } });
     }
   }
@@ -780,18 +799,31 @@ function analyse(recording, before = null) {
   // ---- slideshows and other timers ---------------------------------------------------------------------------------
   const open = [];
   const own = tracks.filter((t) => t.trigger?.on === 'load' && timers.has(t.ids[0]));
+  const rows = own.filter((t) => t.type === 'content').map((t) => ({ t, items: t.frames }));
   for (const id of new Set(own.map((t) => t.ids[0]))) {
     const list = own.filter((t) => t.ids[0] === id && t.type !== 'content').sort((a, b) => a.delay - b.delay);
-    const cycle = findCycle(list.map(({ delay, m, ...t }) => [delay, JSON.stringify([t.style, t.class, t.props])]));
-    if (cycle) list.forEach((t, i) => { if (i >= cycle.from + cycle.length) tracks.splice(tracks.indexOf(t), 1); else if (i >= cycle.from) t.every = cycle.every; });
-    else open.push(...list.map((t) => ({ t, first: t.delay, last: t.delay + (t.duration ?? 0) })));
+    if (list.length) rows.push({ list, items: list.map((t) => [t.delay, JSON.stringify([t.style, t.class, t.props])]) });
   }
-  for (const t of own.filter((x) => x.type === 'content')) {
-    const cycle = findCycle(t.frames);
-    if (!cycle) { open.push({ t, first: t.frames[0][0], last: t.frames.at(-1)[0] }); continue; }
-    if (cycle.from) tracks.push({ ...t, frames: t.frames.slice(0, cycle.from) });
-    t.frames = t.frames.slice(cycle.from, cycle.from + cycle.length);
-    t.every = cycle.every;
+  for (const r of rows) r.cycle = findCycle(r.items);
+  // Parts of one show share its round. The part that repeated most often tells how long it is.
+  const show = rows.map((r) => r.cycle).filter(Boolean).sort((a, b) => b.seen - a.seen)[0];
+  for (const r of rows) {
+    const { cycle, items } = r;
+    if (!show || cycle === show || cycle?.seen >= cycle?.length * 2) continue;
+    const round = items.filter(([at]) => at < items[0][0] + show.every * 0.97);
+    const again = items.slice(round.length).every(([at, what], i) => what === round[i % round.length][1] && Math.abs(at - round[i % round.length][0] - show.every * (1 + Math.floor(i / round.length))) < show.every * 0.05);
+    if (round.length > 1 && again) { r.cycle = { from: 0, length: round.length, every: show.every }; continue; }
+    const times = cycle ? Math.max(1, Math.round(show.every / cycle.every)) : 0;
+    if (times && Math.abs(cycle.every * times - show.every) < show.every * 0.03) { cycle.every = show.every / times; continue; }
+  }
+  for (const { t, list, items, cycle } of rows) {
+    if (!cycle) { for (const o of list ?? [t]) open.push({ t: o, first: o.frames?.[0][0] ?? o.delay, last: o.frames?.at(-1)[0] ?? o.delay + (o.duration ?? 0) }); continue; }
+    const { from, length, every } = cycle;
+    if (list) list.forEach((o, i) => { if (i >= from + length) tracks.splice(tracks.indexOf(o), 1); else if (i >= from) o.every = every; });
+    else {
+      if (from) tracks.push({ ...t, frames: items.slice(0, from) });
+      Object.assign(t, { frames: items.slice(from, from + length), every });
+    }
   }
   const beats = [...new Set(open.flatMap(({ t, first }) => (t.frames ? t.frames.map(([at]) => at) : [first])))].sort((a, b) => a - b);
   const pauses = beats.slice(1).map((b, i) => b - beats[i]).filter((g) => g > 100).sort((a, b) => a - b);

@@ -66,6 +66,7 @@
   const loops = new Set();
   const timers = new Set();
   let phase = 'load';
+  let vh = innerHeight;
   let step = 0;
   let structure = 0;
   const now = () => document.timeline.currentTime ?? 0;
@@ -115,6 +116,25 @@
     }
     return id;
   }
+  // An IntersectionObserver states its trigger line outright, so nothing has to be guessed.
+  const entries = [];
+  if (window.IntersectionObserver) window.IntersectionObserver = class extends IntersectionObserver {
+    constructor(callback, options) {
+      super((list, self) => {
+        const bottom = /^(-?[\d.]+)(px|%)$/.exec(self.rootMargin.split(' ')[2]);
+        for (const e of list) {
+          if (!e.isIntersecting || !bottom || scroller || (self.root && self.root !== document) || entries.length > 5000) continue;
+          const at = place(e.target);
+          entries.push({
+            id: idOf(e.target), t: now(), top: at.top, h: at.h, vh: innerHeight, edges: self.thresholds,
+            view: 1 + (bottom[2] === '%' ? bottom[1] / 100 : 0),
+            offset: e.boundingClientRect.top + scrollY - at.top - (bottom[2] === 'px' ? Number(bottom[1]) : 0),
+          });
+        }
+        return callback.call(self, list, self);
+      }, options);
+    }
+  };
   function touch(id) {
     active.set(id, clock());
     if (!moves.has(id)) moves.set(id, new Set());
@@ -365,6 +385,7 @@
 
   tf.down = async () => {
     phase = 'down';
+    vh = innerHeight; // a phone changes it when wide content makes it zoom out
     const initial = maxScroll();
     const stepSize = Math.min(120, Math.max(40, Math.round(initial / 60)));
     const move = Math.max(10, Math.ceil(initial / 1500));
@@ -646,7 +667,7 @@
   };
 
   tf.log = () => ({
-    vh: innerHeight, scroller: scroller && tf.pathOf(scroller), content, max: maxScroll(), ready: tf.ready, end: tf.end, events, waapi, native, first, places, loops: [...loops], timers: [...timers], hovers, inputs, truncated: events.length >= MAX_EVENTS,
+    vh, scroller: scroller && tf.pathOf(scroller), content, max: maxScroll(), ready: tf.ready, end: tf.end, events, waapi, native, first, places, loops: [...loops], timers: [...timers], hovers, inputs, entries, truncated: events.length >= MAX_EVENTS,
   });
   tf.describe = (names) => {
     observer.disconnect();

@@ -125,6 +125,8 @@ What the rebuild does not have, and the mirror does:
 What the comparison leaves out:
 
 - Pages are compared up to 45,000 px of height. Motion is read on every frame for the first 1,500 elements and at rest for up to 20,000. The report says when a limit applied.
+- Movements while the page loads do not count if they happen far outside the screen. Scripts are sometimes faster than the first frame and sometimes not, so even the original differs from itself there.
+- Parts that a timer keeps rebuilding, such as an animated chat, are compared as a whole and not piece by piece. The replay also does not stop while such a part is off the screen.
 - Up to 30 elements are pointed at and 16 are pressed twice, at most 4 per identical class.
 - A slideshow or a film stands at another picture in every visit. That lowers the pixel score of a correct copy, and also of the original against itself.
 

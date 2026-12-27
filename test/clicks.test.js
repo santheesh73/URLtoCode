@@ -4,7 +4,7 @@ import { analyseClicks } from '../src/clicks.js';
 import { findCycle } from '../src/motion.js';
 
 test('a slideshow is described by its period and the part before it', () => {
-  assert.deepEqual(findCycle([[0, 'x'], [1500, 'a'], [3000, 'b'], [4510, 'a'], [6010, 'b'], [7500, 'a'], [9005, 'b']]), { from: 1, length: 2, every: 3000 });
+  assert.deepEqual(findCycle([[0, 'x'], [1500, 'a'], [3000, 'b'], [4510, 'a'], [6010, 'b'], [7500, 'a'], [9005, 'b']]), { from: 1, length: 2, every: 3000, seen: 4 });
   assert.equal(findCycle([[0, 'a'], [100, 'b'], [900, 'a'], [5000, 'b'], [5100, 'a']]), null);
   assert.equal(findCycle([[0, 'a'], [1000, 'b']]), null);
 });
