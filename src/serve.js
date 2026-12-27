@@ -46,9 +46,10 @@ export async function sendFile(req, res, file, size, headers = {}) {
   else createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
 }
 
-export function serve(folder, { port = 0, host = '127.0.0.1' } = {}) {
+export function serve(folder, { port = 0, host = '127.0.0.1', allow = () => true } = {}) {
   const root = path.resolve(folder);
   const server = http.createServer(async (req, res) => {
+    if (!allow(req)) { res.writeHead(401, { 'www-authenticate': 'Basic realm="TwinFrame"' }).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
     const found = await find(root, req.url.split(/[?#]/)[0]);
     if (found) await sendFile(req, res, found.file, found.size);

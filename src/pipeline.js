@@ -32,10 +32,7 @@ export async function recreate(input, options = {}, log = () => {}) {
   const started = Date.now();
   const session = await launch(o);
   const { browser } = session;
-  // Closing the browser makes every pending step fail, which ends the run.
-  o.signal?.addEventListener('abort', () => { session.close(); }, { once: true });
   try {
-    o.signal?.throwIfAborted();
     const store = new Store();
     const pages = [];
     const queue = [url];
@@ -75,7 +72,6 @@ export async function recreate(input, options = {}, log = () => {}) {
       try {
         checks = await verify(session, { store, pages, builds, dir, options: o, log });
       } catch (error) {
-        if (o.signal?.aborted) throw error;
         problem = `The copy was written but could not be checked, so it has no score. ${error.message.split('\n')[0]}`;
       }
     }

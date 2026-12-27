@@ -1,7 +1,6 @@
-import * as cheerio from 'cheerio';
 import { VIEWPORTS, inject, newContext, open } from './browser.js';
 import { UserError, isTracker } from './net.js';
-import { absolute, cssRefs, eachResource, moduleRefs, parseSrcset } from './rewrite.js';
+import { absolute, cssRefs, eachResource, moduleRefs, parseHtml, parseSrcset } from './rewrite.js';
 import { decodeText, isCss, isHtml, isJs, stripHash } from './store.js';
 
 const MAX_BYTES = 60 * 1024 * 1024;
@@ -141,7 +140,7 @@ async function fillGaps(browser, store, roots, options) {
     else if (!isTracker(key)) queue.push({ url: key, referer });
   };
   const scanHtml = (html, base) => {
-    const $ = cheerio.load(html, { scriptingEnabled: true });
+    const $ = parseHtml(html);
     const declared = $('base[href]').attr('href');
     const from = declared ? new URL(declared, base).href : base;
     eachResource($, (el, attr, kind) => {
@@ -216,7 +215,7 @@ export async function capturePage(browser, url, store, { analyse, options, log }
 const NO_CRAWL = /\/(log-?(in|out)|sign-?(in|out|up)|register|account|auth|cart|basket|checkout|payment|wp-admin|admin)\b/i;
 
 export function crawlLinks(capture) {
-  const $ = cheerio.load(capture.views.desktop.snapshot.html);
+  const $ = parseHtml(capture.views.desktop.snapshot.html);
   const found = new Set();
   $('a[href]').each((_, el) => {
     const abs = absolute(el.attribs.href, capture.views.desktop.snapshot.base);

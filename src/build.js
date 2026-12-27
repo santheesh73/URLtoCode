@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cheerio from 'cheerio';
 import { inject } from './browser.js';
-import { relativeLink, rewriteCss, rewriteDocument, rewriteImportMap, rewriteModule } from './rewrite.js';
+import { parseHtml, relativeLink, rewriteCss, rewriteDocument, rewriteImportMap, rewriteModule } from './rewrite.js';
 import { decodeText, hash, insideRoot, isCss, isJs, stripHash } from './store.js';
 import { joinDeclarations, parseDeclarations } from './values.js';
 
@@ -12,7 +12,6 @@ const POLICY = {
   rebuild: "default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'",
 };
 const escapeAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-const load = (html) => cheerio.load(html, { scriptingEnabled: true });
 const scriptJson = (value, space) => JSON.stringify(value, null, space).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
 
 function writer(root) {
@@ -38,7 +37,7 @@ async function finish(write, root, store, pages) {
   const entry = store.pathOf(pages[0].finalUrl);
   if (entry !== 'index.html' && !pages.some((p) => store.pathOf(p.finalUrl) === 'index.html')) {
     const link = relativeLink('index.html', entry).replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '');
-    const $ = load(`<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=${escapeAttr(link)}"><title>Copy</title></head><body><a href="${escapeAttr(link)}">Open the copy</a></body></html>`);
+    const $ = parseHtml(`<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=${escapeAttr(link)}"><title>Copy</title></head><body><a href="${escapeAttr(link)}">Open the copy</a></body></html>`);
     seal($, 'index.html', pages[0].finalUrl, 'rebuild');
     await write('index.html', $.html());
   }
@@ -79,7 +78,7 @@ export async function buildMirror(store, pages, root) {
       const isModule = /\b(import|export)\b/.test(source);
       await write(file, isModule ? rewriteModule(source, entry.url, (abs) => (store.get(abs) ? link(abs) : null)) : entry.body);
     } else if (entry.document) {
-      const $ = load(decodeText(entry));
+      const $ = parseHtml(decodeText(entry));
       const declared = $('base[href]').attr('href');
       const base = declared ? new URL(declared, entry.url).href : entry.url;
       rewriteDocument($, { base, link, page: pageLinks(store, pages, file) });
@@ -171,7 +170,7 @@ export async function buildRebuild(store, pages, root) {
     const need = (from) => (abs) => { if (store.get(abs)) used.add(store.resolve(abs)); return relativeLink(from, store.pathOf(abs)); };
 
     const prepare = async (snapshot, at) => {
-      const $ = load(snapshot.doctype + snapshot.html);
+      const $ = parseHtml(snapshot.doctype + snapshot.html);
       $('style[data-from]').each((_, el) => {
         $(el).text(rewriteCss($(el).text(), $(el).attr('data-from'), (abs) => abs));
         $(el).removeAttr('data-from');

@@ -1,11 +1,12 @@
 // Web interface and job API.
-import { randomBytes } from 'node:crypto';
+import { fork } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserError, parseTarget } from './net.js';
-import { recreate, zipFolder } from './pipeline.js';
+import { zipFolder } from './pipeline.js';
 import { sendFile, serve } from './serve.js';
 import { insideRoot } from './store.js';
 
@@ -18,6 +19,7 @@ export function configFrom(env = process.env) {
     port: number(env.PORT, 4747),
     out: path.resolve(env.TWINFRAME_OUT || 'twinframe-out/runs'),
     blockPrivate: env.TWINFRAME_BLOCK_PRIVATE !== '0',
+    password: env.TWINFRAME_PASSWORD || null,
     allowedHosts: (env.TWINFRAME_ALLOWED_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
     maxJobs: number(env.TWINFRAME_MAX_JOBS, 1),
     maxQueue: number(env.TWINFRAME_MAX_QUEUE, 5),
@@ -27,6 +29,7 @@ export function configFrom(env = process.env) {
   };
 }
 
+const WORKER = fileURLToPath(new URL('./worker.js', import.meta.url));
 const UI = fileURLToPath(new URL('./ui/', import.meta.url));
 const PAGES = { '/': 'index.html', '/app.js': 'app.js', '/report-view.js': 'report-view.js', '/style.css': 'style.css' };
 const HEADERS = {
@@ -39,6 +42,13 @@ export async function startServer(config = configFrom()) {
   await mkdir(config.out, { recursive: true });
   const jobs = new Map();
   const queue = [];
+  const digest = (text) => createHash('sha256').update(text).digest();
+  // The user name is ignored. Digests have equal length, which the constant-time comparison needs.
+  const authorised = (req) => {
+    if (!config.password) return true;
+    const sent = Buffer.from(/^Basic (\S+)$/.exec(req.headers.authorization || '')?.[1] || '', 'base64').toString();
+    return timingSafeEqual(digest(sent.slice(sent.indexOf(':') + 1)), digest(config.password));
+  };
   const copies = new Map();
   let active = 0;
   let closing = false;
@@ -57,18 +67,28 @@ export async function startServer(config = configFrom()) {
       active++;
       job.status = 'running';
       emit(job, 'status', { status: job.status });
-      const limit = new AbortController();
-      const clock = setTimeout(() => limit.abort(), config.jobTimeout);
-      job.stop = () => limit.abort();
-      recreate(job.url, { ...job.options, dir: path.join(config.out, job.id), blockPrivate: config.blockPrivate, signal: limit.signal }, (message) => {
-        job.log.push(message);
-        emit(job, 'log', message);
-      }).then(() => { job.status = 'done'; }, (error) => {
-        job.status = 'failed';
-        if (limit.signal.aborted) job.error = closing ? 'The server was stopped.' : 'The run took too long and was stopped.';
-        else if (error instanceof UserError) job.error = error.message;
-        else { console.error(error); job.error = `Unexpected error: ${error.message.split('\n')[0]}`; }
-      }).finally(() => { clearTimeout(clock); active--; finish(job); work(); });
+      const child = fork(WORKER, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+      let stopped = null;
+      job.stop = (reason) => {
+        stopped = reason;
+        child.kill();
+        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+      };
+      const clock = setTimeout(() => job.stop('The run took too long and was stopped.'), config.jobTimeout);
+      child.on('message', (message) => {
+        if (message.log) { job.log.push(message.log); emit(job, 'log', message.log); }
+        if (message.done) job.status = 'done';
+        if (message.error) { job.status = 'failed'; job.error = message.error; }
+      });
+      child.once('error', () => {});
+      child.once('close', () => {
+        clearTimeout(clock);
+        if (job.status === 'running') { job.status = 'failed'; job.error = stopped ?? 'The run stopped unexpectedly. The server log has details.'; }
+        active--;
+        finish(job);
+        work();
+      });
+      child.send({ url: job.url, options: { ...job.options, dir: path.join(config.out, job.id), blockPrivate: config.blockPrivate } });
     }
   }
 
@@ -104,7 +124,7 @@ export async function startServer(config = configFrom()) {
       const limit = config.copyPorts?.length ?? 12;
       if (copies.size >= limit) { const [oldest, server] = copies.entries().next().value; copies.delete(oldest); await server.close(); }
       const inUse = new Set([...copies.values()].map((s) => s.port));
-      copies.set(key, await serve(folder, { host: config.host, port: config.copyPorts?.find((p) => !inUse.has(p)) ?? 0 }));
+      copies.set(key, await serve(folder, { host: config.host, allow: authorised, port: config.copyPorts?.find((p) => !inUse.has(p)) ?? 0 }));
     }
     return `http://${hostname}:${copies.get(key).port}/`;
   }
@@ -125,6 +145,7 @@ export async function startServer(config = configFrom()) {
       // Stops other sites from reaching this server through a host name they control.
       const host = hostAllowed(req.headers.host);
       if (!host) return json(421, { error: 'This host name is not allowed. Set TWINFRAME_ALLOWED_HOSTS.' });
+      if (!authorised(req)) { res.setHeader('www-authenticate', 'Basic realm="TwinFrame"'); return json(401, { error: 'Enter the password of this server.' }); }
       if (req.headers.origin && !hostAllowed(req.headers.origin.replace(/^https?:\/\//, ''))) return json(403, { error: 'Cross-site requests are not allowed.' });
 
       if (req.method === 'POST') {
@@ -198,7 +219,7 @@ export async function startServer(config = configFrom()) {
     port: server.address().port,
     async close() {
       closing = true;
-      for (const job of jobs.values()) if (job.status === 'running') job.stop();
+      for (const job of jobs.values()) if (job.status === 'running') job.stop('The server was stopped.');
       for (let i = 0; i < 100 && active; i++) await new Promise((r) => { setTimeout(r, 100); });
       for (const job of jobs.values()) finish(job);
       await Promise.all([...copies.values()].map((c) => c.close()));
@@ -210,6 +231,10 @@ export async function startServer(config = configFrom()) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = configFrom();
+  if (!config.password && !['127.0.0.1', 'localhost', '::1'].includes(config.host)) {
+    config.password = randomBytes(12).toString('base64url');
+    console.log(`Others can reach this server, so it needs a password. Any user name works. Password: ${config.password}\nSet TWINFRAME_PASSWORD to choose your own.`);
+  }
   const app = await startServer(config);
   let stopping = false;
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (stopping) process.exit(1); stopping = true; await app.close(); process.exit(0); });

@@ -1,6 +1,20 @@
 import path from 'node:path';
+import * as cheerio from 'cheerio';
+import { UserError } from './net.js';
 
 const SKIP = /^\s*(data:|blob:|about:|javascript:|mailto:|tel:|sms:|#|$)/i;
+
+/** Parses a page. Browsers stop nesting at 512 levels, so anything far deeper is an attack on the parser. */
+export function parseHtml(html) {
+  const $ = cheerio.load(html, { scriptingEnabled: true });
+  const stack = [[$.root()[0], 0]];
+  while (stack.length) {
+    const [node, depth] = stack.pop();
+    if (depth > 1500) throw new UserError('The page is nested too deeply to be copied.');
+    for (const child of node.children) if (child.children?.length) stack.push([child, depth + 1]);
+  }
+  return $;
+}
 
 export function absolute(ref, base) {
   if (SKIP.test(ref)) return null;
