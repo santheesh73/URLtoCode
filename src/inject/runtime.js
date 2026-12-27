@@ -8,7 +8,9 @@
   const isTablet = matchMedia(`(max-width: ${tablet}px)`);
   const current = () => (isMobile.matches ? 'mobile' : isTablet.matches ? 'tablet' : 'desktop');
   const size = current();
-  for (const query of [isMobile, isTablet]) query.addEventListener('change', () => { if (current() !== size) location.reload(); });
+  // Printing and screenshots change the width for a moment. Only a size that lasts is a new layout.
+  let resized;
+  for (const query of [isMobile, isTablet]) query.addEventListener('change', () => { clearTimeout(resized); resized = setTimeout(() => { if (current() !== size) location.reload(); }, 300); });
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const curtain = document.createElement('style');

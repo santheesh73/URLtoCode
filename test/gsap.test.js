@@ -64,3 +64,16 @@ test('gsap: the rebuild is readable without scripts and with reduced motion', as
     }
   } finally { await c.close(); }
 });
+
+test('gsap: only a lasting change of size reloads the rebuild', async () => {
+  const c = await openCopy(`${copy.dir}/rebuild`, '/gsap/');
+  try {
+    await c.page.evaluate(() => { window.same = true; });
+    await c.page.setViewportSize({ width: 390, height: 844 });
+    await c.page.setViewportSize({ width: 1440, height: 900 });
+    await c.page.waitForTimeout(600);
+    assert.equal(await c.page.evaluate(() => window.same), true);
+    await Promise.all([c.page.waitForEvent('load'), c.page.setViewportSize({ width: 390, height: 844 })]);
+    assert.equal(await c.page.evaluate(() => window.same), undefined);
+  } finally { await c.close(); }
+});
