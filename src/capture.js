@@ -161,6 +161,12 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       await tf('rest');
     }
     if (page.url() !== finalUrl && new URL(page.url()).origin !== new URL(finalUrl).origin) throw new UserError('The page navigated away while it was being recorded.');
+    let styles = null;
+    if (!closer) {
+      await assets.drain();
+      const sheets = [...store.entries.values()].filter((e) => isCss(e.mime)).map((e) => ({ url: e.url, text: decodeText(e) }));
+      styles = await page.evaluate(`(${inject('styles').replace(/;\s*$/, '')})(${JSON.stringify(sheets)})`).catch((error) => { warnings.push(`${viewport}: the styles could not be read for the design tokens: ${error.message.split('\n')[0]}`); return null; });
+    }
     const snapshot = closer ? null : await snapshotFrames(page, warnings, motion && analyse);
     await assets.drain();
 
@@ -186,7 +192,7 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       }
       await assets.drain();
     }
-    return { finalUrl, snapshot, recording, warnings, document: assets.documents.get(stripHash(finalUrl)) };
+    return { finalUrl, snapshot, styles, recording, warnings, document: assets.documents.get(stripHash(finalUrl)) };
   } finally {
     await context.close();
   }

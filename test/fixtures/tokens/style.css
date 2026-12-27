@@ -1,0 +1,29 @@
+/* A page whose design is known: every value below that is painted has to come back as a token, and nothing else. */
+@import "face.css";
+:root {
+  --paper: #faf6ee;
+  --unused: #00ff00;
+  --gap-m: 16px;
+  --quick: 200ms;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--paper); color: #2a211b; font: 400 16px/1.5 "Loaf Sans", sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; padding: var(--gap-m) 32px; border-bottom: 1px solid #ddd2c0; }
+strong, h1, h2, h3 { font-weight: 700; }
+h1 { font-size: 48px; line-height: 1.1; margin-bottom: var(--gap-m); }
+h2 { font-size: 28px; line-height: 1.1; margin-bottom: 32px; }
+h3 { font-size: 20px; }
+section { padding: 64px 32px; }
+.button { background: var(--crust); color: #ffffff; padding: 8px var(--gap-m); border-radius: 6px; text-decoration: none; transition: background-color var(--quick) ease-out; }
+.button:hover { background: #7d3a10; }
+.shelf { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.loaf { background: #ffffff; border: 1px solid #ddd2c0; border-radius: 12px; padding: var(--gap-m); box-shadow: 0 2px 8px rgba(42, 33, 27, .12); }
+.near { padding: 17px; border-color: #ddd2bf; }
+small { font-size: 13px; color: #7a6a5c; }
+footer { padding: 32px; }
+.tag { display: inline-block; padding: 8px; border-radius: 999px; background: #ffffff; }
+.gone { display: none; color: #ff00ff; font-size: 99px; margin: 77px; }
+.never { color: #123456; }
+@media (max-width: 899px) { .shelf { grid-template-columns: 1fr; } }
+@media (min-width: 900px) { header { background: var(--paper); } }
+@media (max-width: 500px) { .never { color: red; } }

@@ -32,7 +32,7 @@ test('mcp: bad input gets a clear answer', async () => {
   const { client, call, errors } = await connect();
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_animation_code', 'get_job', 'list_animations', 'recreate_page']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_animation_code', 'get_design_tokens', 'get_job', 'list_animations', 'recreate_page']);
     for (const [name, args, message] of [
       ['recreate_page', { url: 'http://' }, /Not a valid URL/],
       ['recreate_page', { url: '  ' }, /Enter a URL/],
@@ -94,6 +94,11 @@ test('mcp: an agent starts a copy, waits, lists the motion and gets code', async
 
     const code = { gsap: /gsap\.fromTo\(.*card[\s\S]*power2\.out/, css: /@keyframes[\s\S]*card/, motion: /motion\/react/ };
     for (const [format, expected] of Object.entries(code)) assert.match(inside((await call('get_animation_code', { id, animation: cards.animation, format })).parts[0]), expected);
+    const [about, tokens] = (await call('get_design_tokens', { id })).parts;
+    assert.match(about, /licence/);
+    const { colors, durations } = JSON.parse(inside(tokens));
+    assert.ok(colors.some((c) => c.value === '#f6f4ee' && c.role === 'background' && c.uses > 0));
+    assert.ok(durations.some((d) => d.value === '700ms'));
     const wrong = await call('get_animation_code', { id, animation: 'desktop/nothing', format: 'css' });
     assert.ok(wrong.failed && /list_animations/.test(wrong.parts[0]));
     assert.deepEqual(errors, []);

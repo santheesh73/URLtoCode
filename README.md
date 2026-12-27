@@ -110,9 +110,35 @@ They land in `export/<screen size>/`: `motion.css` with `motion-css.js` for effe
 - CSS scroll effects use scroll timelines, which not every browser has yet.
 - The code does not look at the reader's reduced-motion setting. Add that yourself.
 
+## Design tokens
+
+Every run also writes the design system that the page uses, into the folder `tokens`:
+
+| File | What it is |
+|---|---|
+| `tokens.css` | CSS variables |
+| `tokens.json` | The same with roles, number of uses, fonts and what was merged |
+| `tailwind.css` | A theme for Tailwind CSS 4 |
+
+```css
+--paper: #faf6ee; /* background */
+--color-text: #2a211b; /* text */
+--crust: #a14d17; /* accent */
+```
+
+The report shows them as a sheet.
+
+- Values are read from the computed styles of everything visible at the three screen sizes, and weighted by area and number of uses. A value in a stylesheet that nothing on the page uses is not a token.
+- Where the page has a CSS variable for a value, the token keeps its name. A variable with another value on small screens becomes two tokens, such as `--gap` and `--gap-mobile`.
+- Colours closer than 0.01 in OKLab, sizes within 1 px and durations within 20 ms are merged into the one used more, unless the page has separate variables for them. The report lists each merge.
+- A role is a judgement from where a colour is used. "Accent" is a vivid colour on links and buttons or in small areas.
+- States such as hover are not included, and neither are the insides of iframes. Each group holds the 32 values used most.
+- Durations and easings come from the recorded motion, so `--mode mirror` has none.
+- Fonts are listed with their source. **Check the licence of a font before you use it.**
+
 ## Let a coding agent ask
 
-`twinframe mcp` is an MCP server over stdio. A coding agent can copy a page with it, ask how the page moves, and take the code.
+`twinframe mcp` is an MCP server over stdio. A coding agent can copy a page with it, ask how the page moves and which design it uses, and take the code.
 
 Add it to Claude Code, with the full path to this folder:
 
@@ -128,6 +154,7 @@ Then ask, for example: "How do the cards on https://your-site.example/ appear? G
 | `get_job(id)` | Progress, then scores and output paths |
 | `list_animations(id, trigger?)` | The animations in short form. `trigger` is `load`, `reveal`, `hover`, `loop` or `scroll`. Long lists come in parts of 100, read on with `offset` |
 | `get_animation_code(id, animation, format)` | One animation as `css`, `gsap` or `motion` |
+| `get_design_tokens(id)` | Colours with roles, fonts, sizes, spacing, breakpoints, durations and easings |
 
 - A copy takes several minutes, and one runs at a time. It ends when the agent's session ends. Finished copies stay and can be asked about later by their id.
 - Private and local addresses are refused. To copy a site on your own computer, add `-e TWINFRAME_BLOCK_PRIVATE=0` before the `--`.

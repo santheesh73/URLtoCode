@@ -9,6 +9,7 @@ import { parseTarget } from './net.js';
 import { buildReport } from './report.js';
 import { repair } from './repair.js';
 import { Store } from './store.js';
+import { designTokens, writeTokens } from './tokens.js';
 import { verify } from './verify.js';
 
 export const DEFAULTS = {
@@ -59,7 +60,7 @@ export async function recreate(input, options = {}, log = () => {}) {
 
     const name = `${new URL(pages[0].finalUrl).host}${new URL(pages[0].finalUrl).pathname}`.replace(/[^a-z0-9.-]+/gi, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'page';
     const dir = path.resolve(o.dir ?? path.join(o.out, name));
-    for (const old of ['mirror', 'rebuild', 'shots', 'report.json', 'report.html', 'export', '.repair']) await rm(path.join(dir, old), { recursive: true, force: true });
+    for (const old of ['mirror', 'rebuild', 'shots', 'report.json', 'report.html', 'export', 'tokens', '.repair']) await rm(path.join(dir, old), { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     const builds = o.mode === 'both' ? ['mirror', 'rebuild'] : [o.mode];
     if (builds.includes('mirror')) { log('Writing the mirror'); await buildMirror(store, pages, path.join(dir, 'mirror')); }
@@ -78,7 +79,9 @@ export async function recreate(input, options = {}, log = () => {}) {
         problem = `The copy was written but could not be checked, so it has no score. ${error.message.split('\n')[0]}`;
       }
     }
-    const report = await buildReport({ dir, input: url, store, pages, builds, checks, problem, repairs, options: o, seconds: Math.round((Date.now() - started) / 1000) });
+    const tokens = designTokens(pages);
+    await writeTokens(tokens, path.join(dir, 'tokens'));
+    const report = await buildReport({ dir, input: url, store, pages, builds, checks, problem, repairs, tokens, options: o, seconds: Math.round((Date.now() - started) / 1000) });
     log('Packing the zip');
     const zip = `${dir}.zip`;
     await writeFile(zip, await zipFolder(dir, `${name}/`));

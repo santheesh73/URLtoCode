@@ -9,7 +9,7 @@ export function h(tag, props = {}, ...children) {
     else if (v === true) el.setAttribute(k, '');
     else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, v);
   }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return el;
 }
 const show = (v) => (v === null || v === undefined ? 'not measured' : `${v.toFixed(2)}%`);
@@ -146,6 +146,36 @@ function motion(page) {
     h('div', { class: 'motion' }, h('table', {}, h('thead', {}, h('tr', {}, ['Element', 'Trigger', 'Duration', 'Easing', 'Curve', 'Code'].map((t) => h('th', { scope: 'col' }, t)))), body)));
 }
 
+const TOKEN_GROUPS = { fontFamilies: 'Font families', fontSizes: 'Type scale', fontWeights: 'Font weights', lineHeights: 'Line heights', spacing: 'Spacing', radii: 'Corner radii', shadows: 'Shadows', durations: 'Durations', easings: 'Easings', breakpoints: 'Breakpoints' };
+/** What a token looks like. Values are set through the style object, so a strange one is ignored and cannot do harm. */
+function sample(group, t) {
+  const text = { fontFamilies: ['font-family', 'Hamburg'], fontSizes: ['font-size', 'Ag'], fontWeights: ['font-weight', 'Hamburg'], lineHeights: ['line-height', 'Two lines of text show the distance'] }[group];
+  const el = h('span', { class: `sample ${group}`, 'aria-hidden': 'true' }, text?.[1] ?? null);
+  if (group === 'fontSizes') el.style.fontSize = `min(${parseFloat(t.value)}px, 72px)`;
+  else if (text) el.style.setProperty(text[0], t.value);
+  else if (group === 'spacing') el.style.width = `min(${parseFloat(t.value)}px, 100%)`;
+  else if (group === 'radii') el.style.borderRadius = t.value;
+  else if (group === 'shadows') el.style.boxShadow = t.value;
+  else if (group === 'easings') { const line = curve(t.curve); if (line) el.append(line); } else return null;
+  return el;
+}
+function tokens(t) {
+  if (!t) return null;
+  const uses = ({ uses: u }) => { const n = Math.max(...Object.values(u)); return `${n} ${n === 1 ? 'use' : 'uses'}`; };
+  const fact = (...lines) => h('span', { class: 'fact' }, lines.filter(Boolean).map((l) => h('span', { class: 'change' }, l)));
+  const short = (v) => (v.length > 90 ? `${v.slice(0, 80)}...` : v);
+  const swatch = (c) => { const chip = h('span', { class: 'chip', 'aria-hidden': 'true' }); chip.style.setProperty('--chip', c.value); return h('li', {}, chip, h('strong', {}, c.name), fact(c.value, c.roles.join(', '), uses(c))); };
+  const left = Object.values(t.leftOut).reduce((a, b) => a + b, 0);
+  const SOURCES = { file: 'loaded from a file', 'file, not loaded': 'the page names a file, but it was not loaded', system: 'taken from the reader\u2019s computer if it is there', generic: 'whatever the browser uses for this name' };
+  return h('section', { class: 'block tokens' }, h('h3', {}, 'Design tokens'),
+    h('p', {}, 'Read from the computed styles of everything visible at all recorded sizes. Uses are counted at the size with the most.', left ? ` ${left} rarely used values are left out.` : ''),
+    h('div', { class: 'controls' }, h('span', {}, 'Download'), Object.entries(t.files).map(([file, text]) => h('button', { type: 'button', onclick: () => download(file, text) }, file))),
+    t.colors.length ? [h('h4', {}, 'Colours'), h('ul', { class: 'swatches' }, t.colors.map(swatch))] : null,
+    Object.entries(TOKEN_GROUPS).filter(([key]) => t[key].length).map(([key, title]) => [h('h4', {}, title), h('ul', { class: 'specimens' }, t[key].map((x) => h('li', {}, h('strong', {}, x.name), fact(short(x.value), x.uses ? uses(x) : x.queries.join(', ')), sample(key, x))))]),
+    t.fonts.length ? [h('h4', {}, 'Fonts'), h('p', {}, t.fontNote), h('ul', { class: 'plain' }, t.fonts.map((f) => h('li', {}, h('strong', {}, f.name), `, ${SOURCES[f.source]}`, f.files.map((u) => h('span', { class: 'change' }, u)))))] : null,
+    t.merged.length ? h('details', {}, h('summary', {}, `${t.merged.length} nearly identical ${t.merged.length === 1 ? 'value was' : 'values were'} merged`), h('ul', { class: 'plain' }, t.merged.map((m) => h('li', {}, `${m.value} into ${m.into}, a difference of ${m.difference}`)))) : null);
+}
+
 function mismatches(page) {
   if (!page.mismatches) return null;
   const rows = Object.entries(page.mismatches).filter(([b]) => b !== 'baseline').flatMap(([build, sizes]) => Object.entries(sizes).flatMap(([size, m]) => m.list.map((x) => ({ build, size, ...x }))));
@@ -190,7 +220,7 @@ export function renderReport(root, report, { base = '', actions = null } = {}) {
       h('header', { class: 'report-head' }, h('h2', {}, page.title || page.url), h('p', {}, h('a', { href: page.url, rel: 'noreferrer' }, page.url)),
         h('p', {}, `Copied ${new Date(report.created).toLocaleString()} in ${report.seconds} s. ${report.files} files.`), actions),
       report.pages.length > 1 ? h('div', { class: 'controls' }, (() => { const s = select('Page', report.pages.map((p, i) => [i, p.url]), (e) => draw(Number(e.target.value))); s.querySelector('select').value = index; return s; })()) : null,
-      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), repairs(report.repair, index), remarks(page),
+      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), repairs(report.repair, index), tokens(report.tokens), remarks(page),
     ].filter(Boolean));
   };
   draw(0);

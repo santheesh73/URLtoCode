@@ -43,7 +43,7 @@ async function copy(url, values) {
     console.log(`Repair: ${tried.filter((e) => e.kept).length} of ${tried.length} attempts kept, total score ${report.repair.before.toFixed(4)}% to ${report.repair.after.toFixed(4)}%`);
   }
   if (report.problem) process.exitCode = 1;
-  console.log(`Folder: ${dir}\nZip:    ${zip}\nReport: ${dir}/report.html`);
+  console.log(`Folder: ${dir}\nZip:    ${zip}\nReport: ${dir}/report.html\nTokens: ${dir}/tokens`);
   if (formats.length) console.log(`Code:   ${dir}/export`);
   for (const build of report.builds) console.log(`Run the ${build}: node ${dir}/${build}/serve.mjs`);
 }

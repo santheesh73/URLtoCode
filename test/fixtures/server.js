@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { glob, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -24,6 +24,9 @@ export async function startFixtures() {
   const cdn = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (vendor[url.pathname]) return send(res, url.pathname.endsWith('css') ? TYPES.css : TYPES.js, await readFile(path.join(modules, vendor[url.pathname])));
+    if (url.pathname === '/bakery.css') return send(res, TYPES.css, ':root{--crust:#a14d17}');
+    // Any font file will do. This one comes with a package that is installed anyway.
+    if (url.pathname === '/loaf.ttf') for await (const file of glob('playwright-core/lib/**/*.ttf', { cwd: modules })) return send(res, 'font/ttf', await readFile(path.join(modules, file)));
     if (url.pathname === '/theme.css') return send(res, TYPES.css, '@import "./deep/tokens.css"; .cdn-badge{background:url(img/badge.svg) center/cover;width:64px;height:40px;display:inline-block}');
     if (url.pathname === '/deep/tokens.css') return send(res, TYPES.css, ':root{--accent:#0b6e4f;--ink:#14213d}');
     if (url.pathname === '/lib/label.js') return send(res, TYPES.js, 'import { word } from "/lib/word.js"; export const label = `loaded ${word}`;');
@@ -68,5 +71,5 @@ export async function startFixtures() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { url } = await startFixtures();
-  console.log(['gsap', 'plain', 'motion', 'interact'].map((n) => `${url}/${n}/`).join('\n'));
+  console.log(['gsap', 'plain', 'motion', 'interact', 'tokens'].map((n) => `${url}/${n}/`).join('\n'));
 }

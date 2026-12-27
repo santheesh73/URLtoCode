@@ -76,3 +76,17 @@ Same table, clean clone, 80 of 80 tests passed in 2065 s.
 | interact | original vs. itself | 100 / 100 | 100 / 100 | 100 / 100 |
 | | mirror | 99.99 / 100 | 99.91 / 100 | 100 / 100 |
 | | rebuild | 99.93 / 100 | 99.78 / 100 | 100 / 100 |
+
+## After phase 4, design tokens
+
+Same table, clean clone. The full run passed 86 of 87 tests in 2084 s. The one that failed, gsap, was disturbed by other copies running on the same machine: the original matched itself only 99.11 on desktop motion. Run again on its own, the file passed, and its numbers are the ones below.
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | original vs. itself | 99.98 / 100 | 99.98 / 100 | 99.94 / 100 |
+| | mirror | 99.98 / 100 | 99.99 / 100 | 99.99 / 100 |
+| | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | original vs. itself | 99.63 / 100 | 99.96 / 100 | 100 / 100 |
+| | mirror | 99.99 / 100 | 99.80 / 100 | 100 / 100 |
+| | rebuild | 99.98 / 100 | 99.71 / 100 | 100 / 100 |
