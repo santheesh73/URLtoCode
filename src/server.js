@@ -1,10 +1,10 @@
 // Web interface and job API.
-import { fork } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RUN_ID, newRunId, runJob } from './jobs.js';
 import { UserError, parseTarget } from './net.js';
 import { zipFolder } from './pipeline.js';
 import { sendFile, serve } from './serve.js';
@@ -29,14 +29,12 @@ export function configFrom(env = process.env) {
   };
 }
 
-const WORKER = fileURLToPath(new URL('./worker.js', import.meta.url));
 const UI = fileURLToPath(new URL('./ui/', import.meta.url));
 const PAGES = { '/': 'index.html', '/app.js': 'app.js', '/report-view.js': 'report-view.js', '/style.css': 'style.css' };
 const HEADERS = {
   'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin',
 };
-const RUN_ID = /^[0-9]{14}-[0-9a-f]{8}$/;
 
 export async function startServer(config = configFrom()) {
   await mkdir(config.out, { recursive: true });
@@ -67,28 +65,18 @@ export async function startServer(config = configFrom()) {
       active++;
       job.status = 'running';
       emit(job, 'status', { status: job.status });
-      const child = fork(WORKER, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
-      let stopped = null;
-      job.stop = (reason) => {
-        stopped = reason;
-        child.kill();
-        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
-      };
-      const clock = setTimeout(() => job.stop('The run took too long and was stopped.'), config.jobTimeout);
-      child.on('message', (message) => {
-        if (message.log) { job.log.push(message.log); emit(job, 'log', message.log); }
-        if (message.done) job.status = 'done';
-        if (message.error) { job.status = 'failed'; job.error = message.error; }
+      const { ended, stop } = runJob({
+        url: job.url, options: { ...job.options, dir: path.join(config.out, job.id), blockPrivate: config.blockPrivate }, timeout: config.jobTimeout,
+        onLog: (line) => { job.log.push(line); emit(job, 'log', line); },
       });
-      child.once('error', () => {});
-      child.once('close', () => {
-        clearTimeout(clock);
-        if (job.status === 'running') { job.status = 'failed'; job.error = stopped ?? 'The run stopped unexpectedly. The server log has details.'; }
+      job.stop = stop;
+      ended.then((error) => {
+        job.status = error ? 'failed' : 'done';
+        job.error = error;
         active--;
         finish(job);
         work();
       });
-      child.send({ url: job.url, options: { ...job.options, dir: path.join(config.out, job.id), blockPrivate: config.blockPrivate } });
     }
   }
 
@@ -97,7 +85,7 @@ export async function startServer(config = configFrom()) {
     const { mode = 'both', pages = 1 } = body;
     if (!['both', 'mirror', 'rebuild'].includes(mode)) throw new UserError('Choose both, mirror or rebuild.');
     if (!Number.isInteger(pages) || pages < 1 || pages > config.maxPages) throw new UserError(`Pages must be between 1 and ${config.maxPages}.`);
-    const id = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomBytes(4).toString('hex')}`;
+    const id = newRunId();
     const job = { id, url, status: 'queued', error: null, created: new Date().toISOString(), options: { mode, pages, fast: body.fast === true, verify: body.verify !== false, baseline: body.baseline !== false }, log: [], listeners: new Set() };
     jobs.set(id, job);
     queue.push(job);

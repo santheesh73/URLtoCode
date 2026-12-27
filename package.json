@@ -16,6 +16,7 @@
   "license": "MIT",
   "private": true,
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "cheerio": "1.2.0",
     "fflate": "0.8.4",
     "pixelmatch": "8.0.0",
@@ -23,6 +24,7 @@
     "pngjs": "7.0.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "aos": "2.3.4",
     "esbuild": "0.28.2",
     "gsap": "3.15.1",

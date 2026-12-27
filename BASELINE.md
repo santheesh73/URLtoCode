@@ -63,3 +63,16 @@ Same table, clean clone, 76 of 76 tests passed in 1880 s. The suite is longer be
 | interact | original vs. itself | 99.97 / 100 | 99.95 / 100 | 100 / 100 |
 | | mirror | 99.99 / 100 | 99.87 / 100 | 100 / 100 |
 | | rebuild | 99.94 / 100 | 99.72 / 100 | 100 / 100 |
+
+## After phase 3, MCP server
+
+Same table, clean clone, 80 of 80 tests passed in 2065 s.
+
+| Site | Build | Desktop | Tablet | Mobile |
+|---|---|---|---|---|
+| gsap | mirror | 99.99 / 100 | 99.99 / 100 | 99.99 / 100 |
+| | rebuild | 99.99 / 100 | 99.98 / 100 | 99.99 / 100 |
+| plain, motion | both | 100 / 100 | 100 / 100 | 100 / 100 |
+| interact | original vs. itself | 100 / 100 | 100 / 100 | 100 / 100 |
+| | mirror | 99.99 / 100 | 99.91 / 100 | 100 / 100 |
+| | rebuild | 99.93 / 100 | 99.78 / 100 | 100 / 100 |

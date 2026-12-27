@@ -23,8 +23,8 @@ One phase at a time. Each ends with the full test run, a comparison with BASELIN
    - New: `src/repair.js` (ranking, causes, one trial at a time), `test/repair.test.js`.
    - Changed: `src/capture.js` and `src/inject/recorder.js` (record again around one element or scroll position), `src/motion.js` (keep the recorded frames instead of a curve), `src/store.js` (remember files that are missing), `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `bin/twinframe.js`, README. `src/verify.js` can reuse what it saw of the original, so an attempt does not load the live page again, and lists files a copy could not deliver. What it checks and tolerates stays the same.
 3. **MCP server**
-   - New: `src/mcp.js`, `test/mcp.test.js`. Dependency: `@modelcontextprotocol/sdk`, pinned.
-   - Changed: `bin/twinframe.js` (`mcp`), `src/worker.js` (progress for a second caller), README.
+   - New: `src/mcp.js`, `src/jobs.js` (starting a run, taken out of `src/server.js`), `test/mcp.test.js`. Dependency: `@modelcontextprotocol/server`, version 2 of the official SDK, pinned. Its client package is a dev dependency for the test.
+   - Changed: `bin/twinframe.js` (`mcp`), `src/server.js`, README. `get_design_tokens` comes with phase 4.
 4. **Design tokens**
    - New: `src/inject/styles.js` (computed styles), `src/tokens.js`, `test/tokens.test.js`, `test/fixtures/tokens/`.
    - Changed: `src/capture.js`, `src/pipeline.js`, `src/report.js`, `src/ui/report-view.js`, `src/mcp.js`, README.

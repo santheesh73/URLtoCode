@@ -110,6 +110,30 @@ They land in `export/<screen size>/`: `motion.css` with `motion-css.js` for effe
 - CSS scroll effects use scroll timelines, which not every browser has yet.
 - The code does not look at the reader's reduced-motion setting. Add that yourself.
 
+## Let a coding agent ask
+
+`twinframe mcp` is an MCP server over stdio. A coding agent can copy a page with it, ask how the page moves, and take the code.
+
+Add it to Claude Code, with the full path to this folder:
+
+```bash
+claude mcp add twinframe -- node /path/to/twinframe/bin/twinframe.js mcp
+```
+
+Then ask, for example: "How do the cards on https://your-site.example/ appear? Give me the GSAP code."
+
+| Tool | What it does |
+|---|---|
+| `recreate_page(url, mode, fast)` | Starts a copy and returns its id at once |
+| `get_job(id)` | Progress, then scores and output paths |
+| `list_animations(id, trigger?)` | The animations in short form. `trigger` is `load`, `reveal`, `hover`, `loop` or `scroll`. Long lists come in parts of 100, read on with `offset` |
+| `get_animation_code(id, animation, format)` | One animation as `css`, `gsap` or `motion` |
+
+- A copy takes several minutes, and one runs at a time. It ends when the agent's session ends. Finished copies stay and can be asked about later by their id.
+- Private and local addresses are refused. To copy a site on your own computer, add `-e TWINFRAME_BLOCK_PRIVATE=0` before the `--`.
+- Results go to `twinframe-out/runs` in the folder the agent works in. Set `TWINFRAME_OUT` for one fixed place, for example the folder of the web interface. `TWINFRAME_JOB_TIMEOUT` applies as well.
+- Text from the page is marked as untrusted, and the agent is told not to follow instructions in it. That lowers the risk but cannot rule it out, so look at what an agent does with a page you do not trust.
+
 ## How the scores work
 
 The verifier loads the original and each copy the same way at 1440x900, 820x1180 and 390x844. It never sees the recording. The scroll script starts when a copy is as old as the original was, so that things on a timer are compared at the same moment. It only judges what the browser paints.
