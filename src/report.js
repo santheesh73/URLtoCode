@@ -51,6 +51,7 @@ function describeTrigger(track, els) {
   };
   const { trigger } = track;
   if (track.type === 'loop') return 'always running';
+  if (track.every) return `every ${track.every} ms`;
   if (track.type === 'scroll') return `scroll ${Math.round(track.points[0][0])} to ${Math.round(track.points.at(-1)[0])} px${track.lag ? `, smoothed over ${track.lag} ms` : ''}`;
   if (track.type === 'steps') return `scroll ${track.points.slice(1).map(([y]) => y).join(', ')} px`;
   if (trigger.on === 'load') return 'page load';
@@ -66,13 +67,21 @@ function motionRows(motion) {
       : t.type === 'scroll' ? [{ name: t.prop, from: t.points[0][1], to: t.points.at(-1)[1] }]
         : t.type === 'loop' ? [{ name: t.prop, from: (t.frames ?? t.keyframes)[0].value ?? '', to: (t.frames ?? t.keyframes).at(-1).value ?? '' }]
           : t.type === 'steps' ? [...new Set(t.points.flatMap(([, s]) => [...Object.keys(s.style), ...Object.keys(s.class).map((c) => '.' + c)]))].map((name) => ({ name }))
-            : [...Object.entries(t.style ?? {}).map(([name, to]) => ({ name, to })), ...Object.entries(t.class ?? {}).map(([c, on]) => ({ name: '.' + c, to: on ? 'added' : 'removed' }))];
+            : t.type === 'content' ? [{ name: t.prop === '@html' ? 'text' : t.prop, to: `${t.frames.length} steps` }]
+              : [...Object.entries(t.style ?? {}).map(([name, to]) => ({ name, to })), ...Object.entries(t.class ?? {}).map(([c, on]) => ({ name: '.' + c, to: on ? 'added' : 'removed' }))];
     return {
       kind: t.type, element: labels.join(', '), count: ids.length, trigger: describeTrigger(t, motion.els), changes,
       duration: t.duration ?? null, delay: t.delay ?? 0, stagger: t.stagger ?? null, ease: t.ease ?? (t.type === 'scroll' ? 'follows scroll' : null), css: t.easing ?? null,
       curve: t.duration ? curve(t) : null, error: t.error ?? null, exact: Boolean(t.exact || t.waapi), approximate: Boolean(t.approximate || t.ease === 'sampled'), alternate: Boolean(t.alternate),
     };
   });
+  for (const { states, on } of motion.clicks ?? []) {
+    const moves = on.flatMap((o) => o.moves);
+    rows.push({
+      kind: 'click', element: [...new Set(on.map((o) => o.label))].join(', '), count: new Set(on.map((o) => o.target)).size, trigger: `click, ${states.length} states`, changes: [], duration: moves[0]?.duration ?? null, delay: 0, stagger: null,
+      ease: moves[0]?.ease ?? null, css: moves[0]?.easing ?? null, curve: moves[0] ? curve(moves[0]) : null, error: moves[0]?.error ?? null, exact: false, approximate: false, alternate: false,
+    });
+  }
   for (const n of motion.native) {
     rows.push({
       kind: n.type, element: n.label, count: n.elements, trigger: n.type === 'transition' ? 'CSS transition' : 'CSS animation', changes: n.names.map((name) => ({ name })), duration: n.duration, delay: n.delay, stagger: null,
@@ -91,9 +100,10 @@ export function scoreTable(report) {
     lines.push(`${'build'.padEnd(22)}${['desktop', 'tablet', 'mobile'].map((v) => v.padStart(20)).join('')}`);
     lines.push(`${''.padEnd(22)}${'   pixels   motion'.padStart(20).repeat(3)}`);
     for (const [build, sizes] of Object.entries(page.scores)) {
-      lines.push(`${(build === 'baseline' ? 'original vs. itself' : build).padEnd(22)}${['desktop', 'tablet', 'mobile'].map((v) => `  ${cell(sizes[v].pixels)}${cell(sizes[v].motion)}`).join('')}`);
+      lines.push(`${(build === 'baseline' ? 'original vs. itself' : build).padEnd(22)}${['desktop', 'tablet', 'mobile'].map((v) => `  ${cell(sizes[v]?.pixels)}${cell(sizes[v]?.motion)}`).join('')}`);
     }
   }
+  if (report.problem && report.pages.some((p) => p.scores)) lines.push('', report.problem);
   return lines.join('\n');
 }
 

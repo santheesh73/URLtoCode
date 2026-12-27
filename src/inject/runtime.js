@@ -59,7 +59,19 @@
     }
   }
 
-  const put = (el, name, value) => { if (value === null) el.style.removeProperty(name); else el.style.setProperty(name, value); };
+  /** Names that start with "@" are attributes. "@html" is the content, "@append" what a script added at the end. */
+  const added = new WeakMap();
+  const read = (el, name) => (name[0] === '@' ? el.getAttribute(name.slice(1)) ?? '' : getComputedStyle(el).getPropertyValue(name));
+  const put = (el, name, value) => {
+    if (name === '@html') el.innerHTML = value ?? '';
+    else if (name === '@append') {
+      for (const node of added.get(el) || []) node.remove();
+      const box = document.createElement('template');
+      box.innerHTML = value ?? '';
+      added.set(el, [...box.content.childNodes]);
+      el.append(box.content);
+    } else if (name[0] === '@') { if (value === null) el.removeAttribute(name.slice(1)); else el.setAttribute(name.slice(1), value); } else if (value === null) el.style.removeProperty(name); else el.style.setProperty(name, value);
+  };
   function apply(el, { style = {}, class: classes = {} }) {
     for (const [name, value] of Object.entries(style)) put(el, name, value);
     for (const [name, on] of Object.entries(classes)) el.classList.toggle(name, on);
@@ -83,27 +95,40 @@
     return a.replace(NUMBERS, (n) => { const v = Number(n); return String(Number((v + (Number(to[i++] ?? n) - v) * p).toFixed(4))); });
   }
 
+  const byScript = (name) => /^(--|@)/.test(name); // the browser cannot animate these by itself
+  function between(frames, name, p) {
+    const list = frames.filter((f) => name in f);
+    const i = Math.max(1, list.findIndex((f, k) => (f.offset ?? k / (list.length - 1)) >= p));
+    const [a, b] = [list[i - 1], list[i] ?? list[i - 1]];
+    const [from, to] = [a.offset ?? 0, b.offset ?? 1];
+    return mix(a[name], b[name], (p - from) / (to - from || 1));
+  }
+  function repeat(fn, delay, every) {
+    const start = performance.now() + delay;
+    const next = () => { fn(); if (every) setTimeout(next, every - ((performance.now() - start + every / 2) % every) + every / 2); };
+    setTimeout(next, delay);
+  }
+
   const playing = new Map(); // element -> property -> animation
   function play(el, spec, delay = 0) {
     const names = Object.keys(spec.props);
     const mine = playing.get(el) || new Map();
     playing.set(el, mine);
-    const now = getComputedStyle(el);
     const from = {};
-    for (const n of names) from[n] = mine.has(n) ? now.getPropertyValue(n) : spec.props[n][0];
+    for (const n of names) from[n] = mine.has(n) ? read(el, n) : spec.props[n][0];
     let frames = spec.keyframes || [from, Object.fromEntries(names.map((n) => [n, spec.props[n][1]]))];
     if (spec.keyframes && names.some((n) => mine.has(n))) frames = [{ ...frames[0], ...from }, ...frames.slice(1)];
-    const custom = names.filter((n) => n.startsWith('--'));
+    const custom = names.filter(byScript);
     const camel = (n) => (n === 'offset' || n === 'easing' ? n : n.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
     const animation = el.animate(
-      frames.map((f) => Object.fromEntries(Object.entries(f).filter(([n]) => !n.startsWith('--')).map(([n, v]) => [camel(n), v]))),
+      frames.map((f) => Object.fromEntries(Object.entries(f).filter(([n]) => !byScript(n)).map(([n, v]) => [camel(n), v]))),
       { duration: spec.duration, delay, easing: spec.easing, fill: 'forwards', iterations: spec.iterations || 1, direction: spec.direction || 'normal' },
     );
     for (const n of names) { const old = mine.get(n); mine.set(n, animation); if (old && ![...mine.values()].includes(old)) old.cancel(); }
     const step = () => {
       if (animation.playState !== 'running') return;
       const p = animation.effect.getComputedTiming().progress;
-      if (p !== null) for (const n of custom) el.style.setProperty(n, mix(from[n], spec.props[n][1], p));
+      if (p !== null) for (const n of custom) put(el, n, between(frames, n, p));
       requestAnimationFrame(step);
     };
     if (custom.length) step();
@@ -126,7 +151,10 @@
     }
     return { top, height: node ? node.offsetHeight : 0 };
   }
-  const maxScroll = () => Math.max(0, root.scrollHeight - innerHeight);
+  // Some pages scroll one large box instead of the document.
+  let box = null;
+  const pos = () => (box ? box.scrollTop : scrollY);
+  const maxScroll = () => (box ? box.scrollHeight - box.clientHeight : Math.max(0, root.scrollHeight - innerHeight));
   function threshold(t) {
     if (!t) return Infinity;
     if ('y' in t) return t.y;
@@ -146,17 +174,30 @@
       if (track.type === 'loop') {
         const el = byId.get(track.els[0]);
         const { alternate, duration, easing } = track;
-        el?.animate(track.keyframes, { duration, easing, iterations: Infinity, direction: alternate ? 'alternate' : 'normal', delay: track.at });
+        if (!el) continue;
+        const custom = Object.keys(track.keyframes[0]).filter(byScript);
+        const loop = el.animate(custom.length ? [] : track.keyframes, { duration, easing, iterations: Infinity, direction: alternate ? 'alternate' : 'normal', delay: track.at });
+        const step = () => {
+          const p = loop.effect.getComputedTiming().progress;
+          if (p !== null) for (const n of custom) put(el, n, between(track.keyframes, n, p));
+          requestAnimationFrame(step);
+        };
+        if (custom.length) step();
         continue;
       }
-      if (track.type === 'scroll') { linked.push({ ...track, el: byId.get(track.els[0]), at: scrollY }); continue; }
+      if (track.type === 'scroll') { linked.push({ ...track, el: byId.get(track.els[0]), at: pos() }); continue; }
       if (track.type === 'steps') { steps.push({ ...track, el: byId.get(track.els[0]), now: 0 }); continue; }
-      const enter = track.type === 'set'
+      const enter = track.type === 'content'
+        ? () => each(track, (el) => { for (const [at, value] of track.frames) setTimeout(put, at, el, track.prop, value); })
+        : track.type === 'set'
         ? () => each(track, (el) => (track.delay ? setTimeout(apply, track.delay, el, track) : apply(el, track)))
         : () => each(track, (el, wait) => play(el, track, track.delay + wait));
-      const leave = track.back && (track.type === 'set' ? () => each(track, (el) => apply(el, track.back)) : () => each(track, (el) => play(el, track.back)));
+      const leave = track.back && (track.type !== 'tween' ? () => each(track, (el) => apply(el, track.back)) : () => each(track, (el) => play(el, track.back, track.back.delay)));
       const { trigger } = track;
-      if (trigger.on === 'load') enter();
+      if (track.every) {
+        const [once, delay] = track.type === 'content' ? [enter, 0] : [() => each(track, (el, wait) => (track.type === 'set' ? apply(el, track) : play(el, track, wait))), track.delay];
+        repeat(once, delay, track.every);
+      } else if (trigger.on === 'load') enter();
       else if (trigger.on === 'hover') {
         const target = byId.get(trigger.target);
         target?.addEventListener('pointerenter', enter);
@@ -175,7 +216,7 @@
     // Smoothed scrubbing: the element follows the scroll position with a delay.
     const follow = (track) => {
       const from = track.at;
-      const target = scrollY;
+      const target = pos();
       const began = performance.now();
       const turn = (track.turn = (track.turn || 0) + 1);
       const tick = () => {
@@ -188,7 +229,7 @@
       tick();
     };
     const update = () => {
-      const y = scrollY + 0.5;
+      const y = pos() + 0.5;
       for (const s of steps) {
         if (!s.el) continue;
         let i = s.points.length - 1;
@@ -202,16 +243,62 @@
         if (inside) v.enter(); else v.leave?.();
         if (v.trigger.once) views.splice(views.indexOf(v), 1);
       }
-      for (const t of linked) if (t.el) { if (t.lag) follow(t); else write(t, scrollY); }
+      for (const t of linked) if (t.el) { if (t.lag) follow(t); else write(t, pos()); }
     };
     measure();
-    if (scrollY > 0) update();
+    if (pos() > 0) update();
     else { const keep = linked.splice(0); update(); linked.push(...keep); }
-    addEventListener('scroll', update, { passive: true });
+    (box ?? window).addEventListener('scroll', update, { passive: true });
     const again = () => { measure(); update(); };
     addEventListener('resize', again);
     addEventListener('load', again);
     new ResizeObserver(measure).observe(document.body);
+  }
+
+  /** Menus, tabs and sliders: every click leads from one recorded state to another. */
+  function interact(groups) {
+    for (const group of groups) group.now = 0;
+    document.addEventListener('click', (event) => {
+      for (const group of groups) {
+        const hit = group.on.filter((o) => find(o.target)?.contains(event.target));
+        const step = hit.find((o) => o.from === group.now) ?? hit.at(-1);
+        if (!step) continue;
+        if (event.target.closest('a')?.getAttribute('href') === '#') event.preventDefault();
+        group.now = step.to;
+        const moving = new Map();
+        for (const move of calm ? [] : step.moves) {
+          const el = find(move.el);
+          if (!el) continue;
+          play(el, move, move.delay);
+          moving.set(el, [...(moving.get(el) || []), ...Object.keys(move.props)]);
+        }
+        for (const { el: path, style, class: classes } of group.states[step.to]) {
+          const el = find(path);
+          if (!el) continue;
+          // What a movement brings about by itself is left to it.
+          const rest = Object.entries(style).filter(([n, v]) => !moving.get(el)?.includes(n) && !(n === '@append' && v === '' && !added.has(el)) && !(n[0] === '@' && n !== '@append' && (n === '@html' ? el.innerHTML : el.getAttribute(n.slice(1))) === v));
+          apply(el, { style: Object.fromEntries(rest), class: classes });
+        }
+      }
+    });
+  }
+
+  /** A canvas that was animated by a script shows a short film of itself. */
+  function project() {
+    for (const canvas of document.querySelectorAll('canvas[data-film]')) {
+      const film = document.createElement('video');
+      Object.assign(film, { src: canvas.dataset.film, muted: true, loop: true, playsInline: true });
+      const pen = canvas.getContext('2d');
+      const draw = () => {
+        if (film.readyState > 1) {
+          canvas.style.backgroundImage = 'none';
+          pen.clearRect(0, 0, canvas.width, canvas.height);
+          pen.drawImage(film, 0, 0, canvas.width, canvas.height);
+        }
+        requestAnimationFrame(draw);
+      };
+      film.play().then(draw, () => {});
+    }
   }
 
   async function ready() {
@@ -219,11 +306,13 @@
     applyVariant(data);
     await Promise.all([...document.querySelectorAll('link[rel~="stylesheet"]')].filter((l) => !l.sheet).map((l) => new Promise((r) => { l.onload = r; l.onerror = r; })));
     index();
+    box = byId.get(data.scroller) ?? null;
     if (!calm) for (const { el: id, ...state } of data.init) { const el = byId.get(id); if (el) quietly(el, () => apply(el, state)); }
     void root.offsetHeight;
     curtain.remove();
     void root.offsetHeight;
-    if (!calm) run(data);
+    if (!calm) { run(data); project(); }
+    if (data.clicks) interact(data.clicks);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();

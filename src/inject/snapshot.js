@@ -1,12 +1,13 @@
 // Serialises the finished DOM, including what outerHTML leaves out.
 (async () => {
-  const { dirtySheets = new WeakSet() } = window.__twinframe || {};
+  const { dirtySheets = new WeakSet(), films = new Map() } = window.__twinframe || {};
   const VOID = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
   const RAW = new Set(['style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext']);
   const escText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;');
   const escAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\u00a0/g, '&nbsp;');
   const warnings = [];
   const stills = [];
+  const reels = [];
 
   const rulesOf = (sheet) => { try { return [...sheet.cssRules].map((r) => r.cssText).join('\n'); } catch { return null; } };
 
@@ -56,6 +57,7 @@
         const style = attrs.get('style') || '';
         attrs.set('style', `${style}${style && !/;\s*$/.test(style) ? ';' : ''}background-image:url("twin-still:${stills.length - 1}");background-size:100% 100%;background-origin:content-box;background-repeat:no-repeat;`);
         attrs.set('data-still', '');
+        if (films.has(el)) attrs.set('data-film', String(reels.push(films.get(el)) - 1));
       } catch { warnings.push('A canvas holds cross-origin pixels and could not be saved as a still.'); }
     }
     return [...attrs].map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('');
@@ -104,6 +106,6 @@
   return {
     doctype: document.compatMode === 'BackCompat' ? '' : '<!DOCTYPE html>',
     html: `${await open(html)}<head>${head}</head>${body}</html>`,
-    base: document.baseURI, title: document.title, stills, warnings: [...new Set(warnings)],
+    base: document.baseURI, title: document.title, stills, reels, warnings: [...new Set(warnings)],
   };
 })()

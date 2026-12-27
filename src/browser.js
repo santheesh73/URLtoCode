@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 import { UserError, isTracker, startGuardProxy, upstreamProxy } from './net.js';
 
 export const VIEWPORTS = {
@@ -63,12 +64,21 @@ export async function open(page, url, timeout = 45000) {
   return response;
 }
 
-export const MAX_SHOT = 15000;
+const TILE = 15000; // the browser cannot draw much more in one picture
+export const MAX_SHOT = 45000;
 let lastShot = Promise.resolve();
 
-/** Full-page screenshot with every CSS or WAAPI animation at a defined point. */
-export async function screenshot(page) {
-  await page.evaluate(async () => {
+function stitch(parts) {
+  const images = parts.map(({ png, from }) => ({ ...PNG.sync.read(png), from }));
+  const { width } = images[0];
+  const out = new PNG({ width, height: images.reduce((sum, i) => sum + i.height - i.from, 0) });
+  let at = 0;
+  for (const { data, from } of images) { data.copy(out.data, at, from * width * 4); at += data.length - from * width * 4; }
+  return PNG.sync.write(out);
+}
+
+/** Puts every CSS or WAAPI animation at a defined point. */
+const calm = (page) => page.evaluate(async () => {
     const roots = [document];
     for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
     const settle = () => {
@@ -82,10 +92,36 @@ export async function screenshot(page) {
     settle();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     settle();
-  });
+});
+
+/** Picture of the whole page. `box` finds the element that scrolls instead of the document, on pages that work that way. */
+export async function screenshot(page, box = () => null) {
+  await calm(page);
+  const inner = await page.evaluateHandle(box);
+  const room = await inner.evaluate((el) => el && { view: el.clientHeight, max: el.scrollHeight - el.clientHeight });
   const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, innerHeight));
   const { width } = page.viewportSize();
-  const shoot = () => page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: Math.min(height, MAX_SHOT) }, timeout: 20000 });
+  const shoot = async () => {
+    const parts = [];
+    if (room) {
+      let last = 0;
+      for (let y = 0; ; y = Math.min(y + room.view, room.max, MAX_SHOT)) {
+        await inner.evaluate((el, top) => el.scrollTo({ top, behavior: 'instant' }), y);
+        await page.waitForTimeout(150);
+        await calm(page);
+        const png = await page.screenshot({ timeout: 20000 });
+        const seen = page.viewportSize().height;
+        parts.push({ png, from: y ? Math.max(0, seen - (y - last)) : 0 });
+        last = y;
+        if (y >= Math.min(room.max, MAX_SHOT)) break;
+      }
+      await inner.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+    } else {
+      const end = Math.min(height, MAX_SHOT);
+      for (let y = 0; y < end; y += TILE) parts.push({ png: await page.screenshot({ fullPage: true, clip: { x: 0, y, width, height: Math.min(TILE, end - y) }, timeout: 20000 }), from: 0 });
+    }
+    return parts.length > 1 ? stitch(parts) : parts[0].png;
+  };
   // Several full-page pictures at the same time can starve each other, so they are taken one by one.
   const turn = lastShot.then(async () => {
     await page.bringToFront();

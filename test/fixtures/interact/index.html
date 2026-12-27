@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbour Radio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><strong>Harbour Radio</strong><button id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
+  <nav id="menu"><a href="#shows">Shows</a><a href="#facts">Facts</a></nav></header>
+<main>
+  <h1>On air: <span id="typed">jazz</span></h1>
+  <section class="slides"><p class="slide on">Morning tide</p><p class="slide">Noon signal</p><p class="slide">Night watch</p></section>
+  <section class="drawings">
+    <svg width="200" height="120" viewBox="0 0 200 120"><circle id="pulse" cx="60" cy="60" r="20" fill="#b3421f"/><rect id="bar" x="110" y="30" width="10" height="60" fill="#1f5fb3"/></svg>
+    <canvas id="wave" width="300" height="120"></canvas>
+    <iframe src="embed.html" width="240" height="120" title="Level meter"></iframe>
+  </section>
+  <section id="shows"><h2>Shows</h2>
+    <div role="tablist"><button role="tab" aria-selected="true" aria-controls="t1">Weekday</button><button role="tab" aria-selected="false" aria-controls="t2">Weekend</button><button role="tab" aria-selected="false" aria-controls="t3">Holiday</button></div>
+    <div id="t1" class="panel">Six hours of news and weather.</div><div id="t2" class="panel" hidden>Records from the harbour bar.</div><div id="t3" class="panel" hidden>Silence, then bells.</div>
+    <p><button class="filter" data-kind="">All</button><button class="filter" data-kind="live">Live</button><button class="filter" data-kind="tape">Tape</button></p>
+    <ul class="list"><li data-kind="live">Dock talk</li><li data-kind="tape">Lost cables</li><li data-kind="live">Rope hour</li></ul>
+  </section>
+  <section id="facts"><h2>Facts</h2><p class="big"><span id="count">0</span> listeners</p>
+    <button id="more">Read more</button><div id="detail"><p>The mast was a ship's mast before it was ours.</p></div>
+    <p><button id="open">Show the map</button></p>
+    <p><button id="prev">Previous</button> <output id="page">Page 1</output> <button id="next">Next</button></p></section>
+</main>
+<footer>Pier 9</footer>
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 // Turns a raw recording into motion tracks: numbers a small runtime can replay.
 import { fit, simplify } from './easing.js';
+import { analyseClicks } from './clicks.js';
 import { align, parseDeclarations } from './values.js';
 
 const GAP = 130;
@@ -43,8 +44,8 @@ function classSeries({ events, first }) {
   return [...series.values()];
 }
 
-function styleSeries(recording, base) {
-  const { events, first, waapi } = recording;
+function styleSeries(recording, base, events = recording.events) {
+  const { first, waapi } = recording;
   const series = new Map();
   const current = first.map((f) => parseDeclarations(f.style));
   // Libraries write the final value as an inline style once a WAAPI animation ends. That is not a second change.
@@ -61,6 +62,14 @@ function styleSeries(recording, base) {
     }
   }
   for (const [t, y, phase, step, id, kind, text] of events) {
+    if (kind[0] === '@') {
+      // Attributes and text are series like any other. Their names start with "@".
+      const key = `${id}|${kind}`;
+      const initial = first[id][kind.slice(1)] ?? null;
+      if (!series.has(key)) series.set(key, { id, name: kind, initial, initialRaw: initial, changes: [] });
+      series.get(key).changes.push({ t, y, phase, step, v: text, raw: text });
+      continue;
+    }
     if (kind !== 's') continue;
     const next = parseDeclarations(text);
     const old = current[id];
@@ -134,6 +143,7 @@ function probes(recording) {
   for (const { id, changes } of classSeries(recording)) for (const c of changes) hit(id, c);
   for (const s of styleSeries(recording)) if (!isLinked(s.changes)) for (const c of s.changes) hit(s.id, c);
   for (const w of recording.waapi) hit(w.id, w);
+  for (const s of styleSeries(recording, [], recording.content)) for (const c of s.changes) hit(s.id, c);
   const items = [...firstHit].map(([id, y]) => ({ path: recording.els[id]?.path, from: Math.max(0, y - 80), to: Math.ceil(y) + 2 })).filter((i) => i.path).sort((a, b) => a.from - b.from);
   const ranges = [];
   for (const { path, from, to } of items) {
@@ -427,11 +437,34 @@ function refineCorners(points) {
   return out;
 }
 
+/** Finds where a list of [time, what] starts to repeat itself: { from, length, every }. */
+export function findCycle(list) {
+  for (let length = 1; length <= list.length - 2; length++) {
+    for (let from = 0; from <= Math.min(list.length - length - 2, list.length / 2); from++) {
+      const gaps = [];
+      let same = true;
+      for (let i = from; i + length < list.length && same; i++) {
+        same = list[i][1] === list[i + length][1];
+        gaps.push(list[i + length][0] - list[i][0]);
+      }
+      const every = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      if (same && gaps.every((g) => Math.abs(g - every) < Math.max(80, every * 0.04))) return { from, length, every: roundTo(every, [500, 100, 50], every * 0.004) };
+    }
+  }
+  return null;
+}
+
+/** Loops that did not repeat within the recording. */
+const unfinished = (recording) => {
+  const loops = new Set(recording.loops);
+  return styleSeries(recording, []).some((s) => loops.has(s.id) && loopTrack(s, 0)?.approximate);
+};
+
 const PERCENTS = Array.from({ length: 25 }, (_, i) => i * 0.05);
 
 function analyse(recording, before = null) {
   const votes = { before, now: new Map() };
-  const { els, vh, events } = recording;
+  const { els, vh } = recording;
   const ready = recording.ready ?? 0;
   const base = els.map((e) => e?.base ?? {});
   const alive = (id) => Boolean(els[id]);
@@ -510,7 +543,7 @@ function analyse(recording, before = null) {
     let previous = { v: s.initial, raw: s.initialRaw };
     const value = new Map();
     for (const c of s.changes) { value.set(c, previous); previous = c; }
-    const relevant = changes.filter((c) => !c.own && !(linked && (isDown(c) || c.phase === 'up')) && !(timers.has(s.id) && !isLoad(c) && !c.phase.startsWith('hover')));
+    const relevant = changes.filter((c) => !c.own && !(linked && (isDown(c) || c.phase === 'up')) && !(timers.has(s.id) && !isLoad(c)));
     let fromStart = true;
     for (const { run, changes: g } of split(relevant)) {
       const [c] = g;
@@ -628,17 +661,18 @@ function analyse(recording, before = null) {
   ];
 
   // ---- hover -----------------------------------------------------------------------------------------------------
+  const wait = (m, t) => { const d = Math.round((t - (recording.inputs?.[`${m.phase}|${m.step}`] ?? t)) / 10) * 10; return d > 30 ? d : 0; };
   const wild = (id) => (hoverSpread.get(id)?.size ?? 0) > 5;
   for (const m of moves.filter((x) => x.phase === 'hover-in')) {
     if (wild(m.id)) continue;
     const target = recording.hovers[m.step];
     if (!alive(target)) continue;
     const out = moves.find((x) => x.phase === 'hover-out' && x.step === m.step && x.id === m.id && label(x) === label(m));
-    tweens.push({ type: 'tween', id: m.id, ...spec(m), m, delay: 0, trigger: { on: 'hover', target }, back: out && spec(out) });
+    tweens.push({ type: 'tween', id: m.id, ...spec(m), m, delay: wait(m, m.start), trigger: { on: 'hover', target }, back: out && { ...spec(out), delay: wait(out, out.start) } });
   }
 
   // ---- stagger ---------------------------------------------------------------------------------------------------
-  const same = (a, b) => a.trigger.on === b.trigger.on && a.trigger.on !== 'hover' && a.id !== b.id && !a.back === !b.back && !a.keyframes && !b.keyframes && a.ease === b.ease && Math.abs(a.duration - b.duration) <= 25 && a.m.step === b.m.step && a.m.y === b.m.y && JSON.stringify(a.props) === JSON.stringify(b.props);
+  const same = (a, b) => !timers.has(a.id) && a.trigger.on === b.trigger.on && a.trigger.on !== 'hover' && a.id !== b.id && !a.back === !b.back && !a.keyframes && !b.keyframes && a.ease === b.ease && Math.abs(a.duration - b.duration) <= 25 && a.m.step === b.m.step && a.m.y === b.m.y && JSON.stringify(a.props) === JSON.stringify(b.props);
   const done = new Set();
   for (const t of tweens) {
     if (done.has(t)) continue;
@@ -669,7 +703,7 @@ function analyse(recording, before = null) {
     let state = was;
     let stored = false;
     for (const c of changes) {
-      if (passive(c.phase) || (timers.has(id) && !isLoad(c) && !c.phase.startsWith('hover'))) continue;
+      if (passive(c.phase) || (timers.has(id) && !isLoad(c))) continue;
       if (isLoad(c) && c.t < ready && !stored) { state = c.on; continue; }
       if (!stored) { start(id).class[name] = state; stored = true; }
       collect(id, c, (s) => { s.class[name] = c.on; s.was.class[name] = !c.on; });
@@ -687,7 +721,7 @@ function analyse(recording, before = null) {
     else if (change.phase === 'hover-in') {
       const target = recording.hovers[change.step];
       const out = list.find((o) => o.id === id && o.change.phase === 'hover-out' && o.change.step === change.step);
-      if (alive(target) && !wild(id)) tracks.push({ type: 'set', ids: [id], ...what, delay: 0, trigger: { on: 'hover', target }, back: out && { style: out.style, class: out.class } });
+      if (alive(target) && !wild(id)) tracks.push({ type: 'set', ids: [id], ...what, delay: wait(change, change.t), trigger: { on: 'hover', target }, back: out && { style: out.style, class: out.class } });
     } else if (isDown(change)) {
       const undo = pairUp(s);
       const enter = threshold(id, range(id, change));
@@ -712,11 +746,73 @@ function analyse(recording, before = null) {
     tracks.push({ type: 'steps', id, points: full });
   }
 
+  // ---- text and other content --------------------------------------------------------------------------------------
+  const boxes = [];
+  for (const s of styleSeries(recording, base, recording.content)) {
+    if (!alive(s.id)) continue;
+    const early = s.changes.filter(isLoad);
+    const put = (list, before, origin, trigger, back) => {
+      if (s.name === '@html') boxes.push(els[s.id].path + ' > ');
+      if (trigger.on !== 'hover') start(s.id).style[s.name] ??= before;
+      tracks.push({ type: 'content', ids: [s.id], prop: s.name, frames: list.map((c) => [Math.max(0, Math.round(c.t - origin)), c.v]), delay: 0, trigger, back });
+    };
+    // One late change is data arriving. Replaying it would only show "loading" for no reason.
+    if (early.length >= 3 || early.filter((c) => c.phase === 'idle').length >= 2) put(early, s.initial, ready, { on: 'load' });
+    if (timers.has(s.id)) continue;
+    const groups = new Map();
+    for (const c of s.changes) if (isDown(c) || c.phase.startsWith('hover')) groups.set(`${c.phase}|${c.step}`, [...(groups.get(`${c.phase}|${c.step}`) ?? []), c]);
+    for (const list of groups.values()) {
+      const [c] = list;
+      const previous = s.changes[s.changes.indexOf(c) - 1]?.v ?? s.initial;
+      if (isDown(c)) put(list, previous, c.t, { on: 'view', enter: threshold(s.id, range(s.id, c)), once: true });
+      else if (c.phase === 'hover-in' && alive(recording.hovers[c.step])) put(list, previous, c.t, { on: 'hover', target: recording.hovers[c.step] }, { style: { [s.name]: previous } });
+    }
+  }
+  // Markup that is replaced as a whole takes everything inside it along.
+  const inside = (id) => boxes.some((b) => els[id].path.startsWith(b));
+  for (const t of [...tracks]) {
+    if (t.id !== undefined) { if (inside(t.id)) tracks.splice(tracks.indexOf(t), 1); continue; }
+    t.ids = t.ids.filter((id) => !inside(id));
+    if (!t.ids.length) tracks.splice(tracks.indexOf(t), 1);
+  }
+  for (const id of [...init.keys()]) if (alive(id) && inside(id)) init.delete(id);
+
+  // ---- slideshows and other timers ---------------------------------------------------------------------------------
+  const open = [];
+  const own = tracks.filter((t) => t.trigger?.on === 'load' && timers.has(t.ids[0]));
+  for (const id of new Set(own.map((t) => t.ids[0]))) {
+    const list = own.filter((t) => t.ids[0] === id && t.type !== 'content').sort((a, b) => a.delay - b.delay);
+    const cycle = findCycle(list.map(({ delay, m, ...t }) => [delay, JSON.stringify([t.style, t.class, t.props])]));
+    if (cycle) list.forEach((t, i) => { if (i >= cycle.from + cycle.length) tracks.splice(tracks.indexOf(t), 1); else if (i >= cycle.from) t.every = cycle.every; });
+    else open.push(...list.map((t) => ({ t, first: t.delay, last: t.delay + (t.duration ?? 0) })));
+  }
+  for (const t of own.filter((x) => x.type === 'content')) {
+    const cycle = findCycle(t.frames);
+    if (!cycle) { open.push({ t, first: t.frames[0][0], last: t.frames.at(-1)[0] }); continue; }
+    if (cycle.from) tracks.push({ ...t, frames: t.frames.slice(0, cycle.from) });
+    t.frames = t.frames.slice(cycle.from, cycle.from + cycle.length);
+    t.every = cycle.every;
+  }
+  const beats = [...new Set(open.flatMap(({ t, first }) => (t.frames ? t.frames.map(([at]) => at) : [first])))].sort((a, b) => a - b);
+  const pauses = beats.slice(1).map((b, i) => b - beats[i]).filter((g) => g > 100).sort((a, b) => a - b);
+  const pause = pauses[pauses.length >> 1];
+  const last = Math.max(...open.map((o) => o.last));
+  if (pause && recording.end - ready - last < pause * 1.5) {
+    // The round was not seen in full. It starts over from the first state after the last one seen.
+    const every = Math.round(last - beats[0] + 2 * pause);
+    for (const { t } of open) Object.assign(t, { every, approximate: true });
+    for (const id of new Set(open.map((o) => o.t.ids[0]))) {
+      const { style, class: classes } = start(id);
+      tracks.push({ type: 'set', ids: [id], style: { ...style }, class: { ...classes }, delay: Math.round(last + pause), every, approximate: true, trigger: { on: 'load' } });
+      notes.push(`${els[id].label}: changes on a timer and did not repeat within the recording, so its replay is approximate.`);
+    }
+  }
+
   if (!before && votes.now.size) return analyse(recording, votes.now);
-  for (const id of [...timers]) if (alive(id) && events.some((e) => e[4] === id && isDown({ phase: e[2] }))) notes.push(`${els[id].label}: changes on its own timer, which is not replayed.`);
   return {
     init: [...init].filter(([id, s]) => alive(id) && (Object.keys(s.style).length || Object.keys(s.class).length)).map(([id, s]) => ({ id, ...s })),
-    tracks, notes: [...new Set(notes)], native: summariseNative(recording), els,
+    tracks, notes: [...new Set(notes)], native: summariseNative(recording), els, scroller: recording.scroller,
+    pressed: moves.filter((m) => m.phase === 'click').map((m) => ({ step: m.step, el: els[m.id].path, delay: wait(m, m.start), ...spec(m) })),
   };
 }
 
@@ -731,4 +827,26 @@ function summariseNative({ native, els }) {
   return [...seen.values()].map((s) => ({ ...s, names: [...s.names], elements: s.elements.size }));
 }
 
-export const motion = { properties, toggles, probes, analyse };
+/** Elements that change by themselves. */
+const busy = ({ loops, timers, els }) => [...loops, ...timers].map((id) => els[id]?.path).filter(Boolean);
+
+/** Adds `motion` to every view that was recorded, and to the frames in it. */
+function analyseViews(views) {
+  for (const view of Object.values(views)) {
+    for (const frame of view.snapshot.frames) if (frame?.recording) frame.motion = analyse(frame.recording);
+    if (!view.recording) continue;
+    const { clicks } = view.recording;
+    view.motion = analyse(view.recording);
+    view.motion.clicks = clicks ? analyseClicks(clicks.presses, analyse(clicks.recording).pressed) : [];
+  }
+  // Hover is recorded on the desktop. A tablet can have a mouse too, so it gets the same effects.
+  const [from, to] = [views.desktop.motion, views.tablet.motion];
+  if (!from || !to) return;
+  const same = (id) => {
+    const at = to.els.findIndex((e) => e?.path === from.els[id].path);
+    return at < 0 ? to.els.push(from.els[id]) - 1 : at;
+  };
+  for (const t of from.tracks) if (t.trigger?.on === 'hover') to.tracks.push({ ...t, ids: t.ids.map(same), trigger: { on: 'hover', target: same(t.trigger.target) } });
+}
+
+export const motion = { properties, toggles, probes, unfinished, busy, analyseViews };

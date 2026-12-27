@@ -23,13 +23,16 @@ function writer(root) {
 }
 
 /** Tags every copy gets. There is deliberately no switch for these. */
-function seal($, file, source, build, extra = '') {
+function seal($, file, source, build, extra = '', first = '') {
   $('meta[charset], meta[name="robots" i]').remove();
   // Media queries answer for a 980 px page until the viewport tag is parsed, so it has to come before any script.
   const viewport = $('meta[name="viewport" i]').toArray().map((el) => $.html(el)).join('');
   $('meta[name="viewport" i]').remove();
-  $('head').prepend(`<meta charset="utf-8">${viewport}<meta http-equiv="Content-Security-Policy" content="${escapeAttr(POLICY[build])}"><meta name="robots" content="noindex, nofollow"><meta name="generator" content="TwinFrame ${build} of ${escapeAttr(source)}"><script src="${relativeLink(file, '_twin/guard.js')}"></script>${extra}`);
+  $('head').prepend(`<meta charset="utf-8">${viewport}${first}<meta http-equiv="Content-Security-Policy" content="${escapeAttr(POLICY[build])}"><meta name="robots" content="noindex, nofollow"><meta name="generator" content="TwinFrame ${build} of ${escapeAttr(source)}"><script src="${relativeLink(file, '_twin/guard.js')}"></script>${extra}`);
 }
+
+/** The order of tags and classes, which tells whether two answers are different pages or the same page with new tokens. */
+const skeleton = ($) => $('body *').not('script, style, noscript').toArray().map((el) => `${el.name}.${el.attribs.class ?? ''}`).join('\n');
 
 async function finish(write, root, store, pages) {
   await write('_twin/guard.js', inject('guard'));
@@ -78,15 +81,30 @@ export async function buildMirror(store, pages, root) {
       const isModule = /\b(import|export)\b/.test(source);
       await write(file, isModule ? rewriteModule(source, entry.url, (abs) => (store.get(abs) ? link(abs) : null)) : entry.body);
     } else if (entry.document) {
-      const $ = parseHtml(decodeText(entry));
-      const declared = $('base[href]').attr('href');
-      const base = declared ? new URL(declared, entry.url).href : entry.url;
-      rewriteDocument($, { base, link, page: pageLinks(store, pages, file) });
-      $('script[type="importmap"]').each((_, el) => { $(el).text(rewriteImportMap($(el).text(), base, link)); });
-      $('script[type="module"]:not([src])').each((_, el) => { $(el).text(rewriteModule($(el).text(), base, (abs) => (store.get(abs) ? link(abs) : null))); });
-      const up = path.posix.relative(path.posix.dirname(file), '.') || '.';
-      seal($, file, entry.url, 'mirror', `<script src="${relativeLink(file, '_twin/map.js')}"></script><script>Object.assign(window.__TWIN__, ${scriptJson({ root: up + '/', base: declared ? base : null })})</script><script src="${relativeLink(file, '_twin/shim.js')}"></script>`);
-      await write(file, $.html());
+      const main = parseHtml(decodeText(entry));
+      const views = pages.find((p) => p.finalUrl === entry.url)?.views;
+      const own = {};
+      for (const size of ['tablet', 'mobile']) {
+        const other = views?.[size].document;
+        const $ = other && parseHtml(decodeText({ ...entry, ...other }));
+        if ($ && skeleton($) !== skeleton(main)) own[size] = $;
+      }
+      const prepare = async ($, name, first) => {
+        const declared = $('base[href]').attr('href');
+        const base = declared ? new URL(declared, entry.url).href : entry.url;
+        rewriteDocument($, { base, link, page: pageLinks(store, pages, file) });
+        $('script[type="importmap"]').each((_, el) => { $(el).text(rewriteImportMap($(el).text(), base, link)); });
+        $('script[type="module"]:not([src])').each((_, el) => { $(el).text(rewriteModule($(el).text(), base, (abs) => (store.get(abs) ? link(abs) : null))); });
+        const up = path.posix.relative(path.posix.dirname(file), '.') || '.';
+        seal($, file, entry.url, 'mirror', `<script src="${relativeLink(file, '_twin/map.js')}"></script><script>Object.assign(window.__TWIN__, ${scriptJson({ root: up + '/', base: declared ? base : null })})</script><script src="${relativeLink(file, '_twin/shim.js')}"></script>`, first && `<script>${first}</script>`);
+        await write(name, $.html());
+      };
+      // The site sends other HTML to small screens. That page is kept beside this one and takes over its address.
+      const names = Object.fromEntries(Object.keys(own).map((size) => [size, `_twin/${size}/${file}`]));
+      for (const [size, $] of Object.entries(own)) await prepare($, names[size], `history.replaceState(null,'',sessionStorage.getItem('twin-address')||'/');`);
+      const limits = [['mobile', 600], ['tablet', 1100]].filter(([size]) => own[size]);
+      const choose = limits.map(([size, px]) => `if(matchMedia('(min-width:${size === 'tablet' ? 601 : 0}px) and (max-width:${px}px)').matches)return go(${scriptJson(relativeLink(file, names[size]))});`).join('');
+      await prepare(main, file, limits.length ? `(()=>{const go=(to)=>{sessionStorage.setItem('twin-address',location.pathname+location.search+location.hash);location.replace(to)};${choose}})()` : '');
     } else await write(file, entry.body);
   }
   await finish(write, root, store, pages);
@@ -156,7 +174,29 @@ function breakpoints(texts) {
   return { mobile: pick(390, 820, 600), tablet: pick(820, 1440, 1100) };
 }
 
-const camel = (name) => (name.startsWith('--') ? name : name.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
+const motionFile = (data) => `window.TWIN_MOTION = ${scriptJson(data, 2)};\n`;
+const camel = (name) => (/^(--|@)/.test(name) ? name : name.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
+
+/** The motion of one page as the runtime reads it. `name` labels an element, `fix` corrects addresses in values. */
+function replay(motion, name, fix) {
+  const ref = (id) => name(typeof id === 'string' ? id : motion.els[id].path);
+  const point = (t) => (t && 'target' in t ? { ...t, target: ref(t.target) } : t);
+  const styles = (s) => s && Object.fromEntries(Object.entries(s).map(([k, v]) => [k, fix(k, v)]));
+  const tracks = motion.tracks.map((t) => {
+    const { id, ids, type, prop, frames, waapi, keyframes, trigger, ease, error, exact, approximate, ...rest } = t;
+    const out = { type, els: (ids ?? [id]).map(ref), ...rest, ...(prop && (type === 'scroll' || type === 'content') ? { prop } : {}), ...(ease ? { ease } : {}) };
+    if (type === 'loop') out.keyframes = (waapi ? keyframes : frames.map(({ offset, value }) => ({ offset, [prop]: value }))).map((f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k === 'offset' || k === 'easing' ? k : camel(k), v])));
+    else if (type === 'content') out.frames = frames.map(([at, v]) => [at, fix(prop, v)]);
+    else if (keyframes) out.keyframes = keyframes;
+    if (out.style) out.style = styles(out.style);
+    if (out.back) { const { error: _e, exact: _x, ...back } = out.back; out.back = back; if (back.style) out.back.style = styles(back.style); }
+    if (trigger) out.trigger = trigger.on === 'view' ? { ...trigger, enter: point(trigger.enter), ...(trigger.leave ? { leave: point(trigger.leave) } : {}) } : trigger.on === 'hover' ? { on: 'hover', target: ref(trigger.target) } : trigger;
+    return out;
+  });
+  const init = motion.init.map(({ id, style, class: classes }) => ({ el: ref(id), style: styles(style), class: classes }));
+  const clicks = (motion.clicks ?? []).map(({ states, on }) => ({ states: states.map((state) => state.map((e) => ({ ...e, style: styles(e.style) }))), on: on.map(({ label, ...o }) => ({ ...o, moves: o.moves.map(({ error, exact, ...m }) => m) })) }));
+  return { init, tracks, ...(clicks.length ? { clicks } : {}), ...(motion.scroller ? { scroller: ref(motion.scroller) } : {}) };
+}
 
 export async function buildRebuild(store, pages, root) {
   const write = writer(root);
@@ -183,8 +223,34 @@ export async function buildRebuild(store, pages, root) {
         await write(name, Buffer.from(data.split(',')[1], 'base64'));
         $(`[data-still][style*="twin-still:${i}\\""]`).each((_, el) => { el.attribs.style = el.attribs.style.replace(`twin-still:${i}"`, `${relativeLink(at, name)}"`); delete el.attribs['data-still']; });
       }
+      for (const [i, data] of snapshot.reels.entries()) {
+        const name = `_twin/film-${hash(data)}.webm`;
+        await write(name, Buffer.from(data.split(',')[1], 'base64'));
+        $(`[data-film="${i}"]`).attr('data-film', relativeLink(at, name));
+      }
       $('style').each((_, el) => { cssTexts.push($(el).text()); });
       return $;
+    };
+
+    // Values that a script wrote hold addresses of the original site.
+    const fixer = (base, at) => {
+      const link = need(at);
+      return (key, value) => {
+        if (typeof value !== 'string') return value;
+        if (key === '@html' || key === '@append') {
+          const $ = parseHtml(`<!DOCTYPE html><html><head></head><body>${value}</body></html>`);
+          $('a[href^="javascript:" i]').attr('href', '#');
+          rewriteDocument($, { base, link, page: pageLinks(store, pages, at) });
+          return $('body').html();
+        }
+        if (key === '@src' || key === '@srcset' || key === '@href') {
+          const attribute = key.slice(1);
+          const $ = parseHtml(`<${key === '@href' ? 'a' : 'img'} ${attribute}="${escapeAttr(value)}">`);
+          rewriteDocument($, { base, link, page: pageLinks(store, pages, at) });
+          return $(`[${attribute}]`).attr(attribute) ?? null;
+        }
+        return value.includes('url(') ? rewriteCss(value, base, link) : value;
+      };
     };
 
     const docs = {};
@@ -192,11 +258,19 @@ export async function buildRebuild(store, pages, root) {
     const { frames } = page.views.desktop.snapshot;
     for (const [i, frame] of frames.entries()) {
       const name = `${folder}/frame-${i}.html`;
-      if (frame) {
-        const $ = await prepare(frame, name);
-        seal($, name, frame.url, 'rebuild');
-        await write(name, $.html());
+      if (!frame) continue;
+      const $ = await prepare(frame, name);
+      const base = `${folder}/frame-${i}`;
+      if (frame.motion) {
+        const labels = new Map();
+        const label = (path_) => {
+          if (!labels.has(path_)) { labels.set(path_, `m${labels.size + 1}`); const node = findNode($, path_); if (node) node.attribs['data-motion'] = labels.get(path_); }
+          return labels.get(path_);
+        };
+        await write(`${base}/motion.desktop.js`, motionFile({ size: 'desktop', ...replay(frame.motion, label, fixer(frame.base, name)) }));
       }
+      seal($, name, frame.url, 'rebuild', frame.motion ? `<script src="${relativeLink(name, '_twin/runtime.js')}" data-base="${relativeLink(name, base)}" data-tablet="0" data-mobile="0"></script>` : '');
+      await write(name, $.html());
     }
     for (const $ of Object.values(docs)) {
       $('[data-frame]').each((_, el) => {
@@ -216,7 +290,7 @@ export async function buildRebuild(store, pages, root) {
         if (!node) return;
         const style = parseDeclarations(node.attribs.style);
         const classes = new Set((node.attribs.class || '').split(/\s+/).filter(Boolean));
-        for (const [k, v] of Object.entries(change.style || {})) if (v === null) style.delete(k); else style.set(k, v);
+        for (const [k, v] of Object.entries(change.style || {})) if (k[0] === '@') { if (k !== '@html' && v !== null) node.attribs[k.slice(1)] = v; } else if (v === null) style.delete(k); else style.set(k, v);
         for (const [k, on] of Object.entries(change.class || {})) if (on) classes.add(k); else classes.delete(k);
         if (style.size) node.attribs.style = joinDeclarations(style); else delete node.attribs.style;
         if (classes.size) node.attribs.class = [...classes].join(' ');
@@ -256,24 +330,9 @@ export async function buildRebuild(store, pages, root) {
       }
       return names.get(key);
     };
-    const fixUrls = (value) => (typeof value === 'string' && value.includes('url(') ? rewriteCss(value, page.finalUrl, need(file)) : value);
     for (const size of ['desktop', 'tablet', 'mobile']) {
       const motion = page.views[size].motion ?? { init: [], tracks: [], els: [] };
-      const ref = (id) => name(typeof id === 'string' ? id : motion.els[id].path, size);
-      const point = (t) => (t && 'target' in t ? { ...t, target: ref(t.target) } : t);
-      const styles = (s) => s && Object.fromEntries(Object.entries(s).map(([k, v]) => [k, fixUrls(v)]));
-      const tracks = motion.tracks.map((t) => {
-        const { id, ids, type, prop, frames: loopFrames, waapi, keyframes, trigger, ease, error, exact, approximate, ...rest } = t;
-        const out = { type, els: (ids ?? [id]).map(ref), ...rest, ...(prop && type === 'scroll' ? { prop } : {}), ...(ease ? { ease } : {}) };
-        if (type === 'loop') out.keyframes = (waapi ? keyframes : loopFrames.map(({ offset, value }) => ({ offset, [prop]: value }))).map((f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k === 'offset' || k === 'easing' ? k : camel(k), v])));
-        else if (keyframes) out.keyframes = keyframes;
-        if (out.style) out.style = styles(out.style);
-        if (out.back) { const { error: _e, exact: _x, ...back } = out.back; out.back = back; if (back.style) out.back.style = styles(back.style); }
-        if (trigger) out.trigger = trigger.on === 'view' ? { ...trigger, enter: point(trigger.enter), ...(trigger.leave ? { leave: point(trigger.leave) } : {}) } : trigger.on === 'hover' ? { on: 'hover', target: ref(trigger.target) } : trigger;
-        return out;
-      });
-      const init = motion.init.map(({ id, style, class: classes }) => ({ el: ref(id), style: styles(style), class: classes }));
-      const data = { size, init, tracks };
+      const data = { size, ...replay(motion, (path_) => name(path_, size), fixer(page.views[size].snapshot.base, file)) };
       if (size !== 'desktop') {
         const v = variants[size];
         data.attrs = v.attrs;
@@ -305,7 +364,7 @@ export async function buildRebuild(store, pages, root) {
   for (const page of pages) {
     const { file, folder, variants, $ } = page.output;
     delete page.output;
-    for (const size of ['desktop', 'tablet', 'mobile']) await write(`${folder}/motion.${size}.js`, `window.TWIN_MOTION = ${scriptJson(variants[size].data, 2)};\n`);
+    for (const size of ['desktop', 'tablet', 'mobile']) await write(`${folder}/motion.${size}.js`, motionFile(variants[size].data));
     seal($, file, page.finalUrl, 'rebuild', `<script src="${relativeLink(file, '_twin/runtime.js')}" data-base="${relativeLink(file, folder)}" data-tablet="${limits.tablet}" data-mobile="${limits.mobile}"></script>`);
     await write(file, $.html());
   }

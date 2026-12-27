@@ -6,8 +6,8 @@ You get a folder and a zip with two copies you can run, and a report.
 
 | Build | What it is | Good for |
 |---|---|---|
-| **mirror** | The original HTML, CSS and scripts, running offline from captured files | Highest fidelity. Menus, carousels, canvas and WebGL keep working |
-| **rebuild** | Clean HTML and CSS without the original scripts. Motion is replayed by one small runtime | Readable, editable code |
+| **mirror** | The original HTML, CSS and scripts, running offline from captured files | Highest fidelity. All scripts keep working |
+| **rebuild** | Clean HTML and CSS without the original scripts. Motion, menus, tabs and slideshows are replayed by one small runtime | Readable, editable code |
 
 The rebuild stores motion as numbers. TwinFrame watches an animation run, then writes back what it was, for example "700 ms, power2.out, 120 ms stagger".
 
@@ -15,7 +15,7 @@ The rebuild stores motion as numbers. TwinFrame watches an animation run, then w
 
 ## Install
 
-You need Node 20 or newer.
+You need Node 20.19 or newer.
 
 ```bash
 npm install
@@ -64,6 +64,7 @@ Then open http://127.0.0.1:4747. Each copy opens on its own port, so its scripts
 |---|---|---|
 | `HOST`, `PORT` | `127.0.0.1`, `4747` | Where the interface listens |
 | `TWINFRAME_OUT` | `twinframe-out/runs` | Where runs are stored |
+| `TWINFRAME_PASSWORD` | none on this computer | Password for the interface and the opened copies. Any user name works |
 | `TWINFRAME_BLOCK_PRIVATE` | on for the server, off for the command line | `1` refuses private, loopback, link-local and metadata addresses. `0` allows them |
 | `TWINFRAME_ALLOWED_HOSTS` | none | Extra host names the interface answers to, separated by commas |
 | `TWINFRAME_COPY_PORTS` | any free port | Port range for opened copies, for example `4750-4759` |
@@ -83,14 +84,14 @@ docker build -t twinframe .
 docker run --init --ipc=host -p 127.0.0.1:4747:4747 -p 127.0.0.1:4750-4759:4750-4759 -v twinframe:/data twinframe
 ```
 
-The interface has no login. Put your own sign-in in front of it before you let other people reach it, and set `TWINFRAME_ALLOWED_HOSTS` to its public name.
+If the server listens on more than this computer, as it does in Docker, it always asks for a password. Without `TWINFRAME_PASSWORD` it makes one up and prints it in its log. Use HTTPS in front of it before you let other people reach it, and set `TWINFRAME_ALLOWED_HOSTS` to its public name.
 
 ## How the scores work
 
 The verifier loads the original and each copy the same way at 1440x900, 820x1180 and 390x844. It never sees the recording. It only judges what the browser paints.
 
 - **Pixels:** the share of equal pixels in full-page screenshots, compared with pixelmatch at threshold 0.1. A difference in page height counts as wrong pixels. pixelmatch does not count pixels it recognises as edge smoothing.
-- **Motion:** the share of passed checks. While the same scroll script runs on both sides, opacity, transform, filter, clip-path, colours and position are read on every frame. The checks compare the resting state at each step, the duration and shape of each movement, and the speed and range of each loop.
+- **Motion:** the share of passed checks. While the same scroll script runs on both sides, opacity, transform, filter, clip-path, colours, position, visibility and text are read on every frame. Then the same elements are pointed at and the same buttons are pressed on both sides. The checks compare the resting state at each step, the duration and shape of each movement, the speed and range of each loop, and for things on a timer what is shown and for how long.
 - **Original against itself:** a second load of the original goes through the same test. If the original matches itself only 97%, a copy at 97% is as close as can be measured.
 
 Scores are rounded down, so 99.996 shows as 99.99.
@@ -102,20 +103,30 @@ What the motion check allows: two movements may be one screen frame apart, becau
 - Both builds block typing into password, card and one-time-code fields, and cancel form submissions. There is no option to turn this off.
 - Both builds carry a content security policy that allows only their own files, and `noindex`.
 - TwinFrame never tries to get past bot protection. It stops and says so.
-- `npm audit` reports known weaknesses in the parsers that cheerio 1.2.0, the latest version, depends on. A hostile page can use them to slow down or crash a run. In the server that also stops the other runs, so keep a hosted copy behind a restart policy.
+- Every run has its own process, so a page that hangs or crashes a run cannot stop the server.
+- While buttons are pressed, everything but reading is blocked: nothing is sent and no other page is opened.
+- `npm audit` still names one parser package, domutils, which cheerio 1.2.0 needs in an old version. Its weaknesses are slow or crashing runs on extremely nested pages. TwinFrame refuses such pages, and the other parsers are pinned to fixed versions.
 
 ## Known limits
 
-- Logins, live data, random content, video ads and pages behind bot protection do not copy well, or at all.
-- A page can start to show a bot check during the comparison. The copy is then kept, but it has no score.
-- Hover effects are replayed in the rebuild but not scored. At most 80 targets are tried, and 12 per identical class.
-- An animation that a script types or swaps in over time, such as a chat demo, stops in the state it had when the page was recorded.
-- The rebuild has no script behaviour: menus, carousels that move on a timer, filters and similar things only work in the mirror.
-- Motion is recovered from `style`, `class`, CSS and the Web Animations API. Motion drawn on a canvas becomes a still image in the rebuild. Motion made by changing text or SVG attributes is not recovered.
-- Motion inside iframes and inside scrolling containers other than the page is not recovered.
-- Loops longer than the recording are estimated, and the report marks them as approximate.
-- Sites that send different HTML to phones and desktops keep one version in the mirror.
-- Pages taller than 15,000 px are compared up to that height. Motion is checked on up to 1,500 elements. The report says when either limit applied.
+What no copy can do:
+
+- **Logins, live data, random content and video ads** do not copy well, or at all. The copy shows what the page showed while it was recorded.
+- **Bot protection** is respected. If a check appears while the page is copied, TwinFrame stops. If it appears during the comparison, the copy and all scores measured until then are kept, and the report says what is missing.
+
+What the rebuild does not have, and the mirror does:
+
+- **Script behaviour that was not seen.** TwinFrame presses menus, tabs, filters, sliders and dialogs, up to 80 presses in 60 seconds, and replays what they did. Search boxes, drag and drop, keyboard shortcuts and games are not replayed. Buttons whose words suggest a real action, such as "buy", "send" or "sign in", are never pressed, and neither is anything inside a form.
+- **Combinations that were not recorded.** A button leads to the state it led to during the recording.
+- **Endless canvas and WebGL drawings.** They become a film of 5 seconds that repeats. They no longer react to the mouse.
+- **Rounds longer than the recording.** Loops are watched for up to 20 seconds and slideshows for up to 18. Longer ones are estimated, and the report marks them as approximate.
+- **Scrolling inside smaller boxes and iframes.** A box that fills most of the screen is treated like the page. Motion inside an iframe is replayed if it runs by itself.
+
+What the comparison leaves out:
+
+- Pages are compared up to 45,000 px of height. Motion is read on every frame for the first 1,500 elements and at rest for up to 20,000. The report says when a limit applied.
+- Up to 30 elements are pointed at and 16 are pressed twice, at most 4 per identical class.
+- A slideshow or a film stands at another picture in every visit. That lowers the pixel score of a correct copy, and also of the original against itself.
 
 ## Tests
 
@@ -123,4 +134,4 @@ What the motion check allows: two movements may be one screen frame apart, becau
 npm test
 ```
 
-The tests copy three local sites (GSAP, plain CSS with AOS, and Motion for React) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Expect about nine minutes.
+The tests copy local sites (GSAP, plain CSS with AOS, Motion for React, and one with menus, timers, a canvas and a frame) and check scores, recovered durations and easings, offline use, blocked fields and private-address blocking. They run one file at a time, because motion can only be measured on a machine that is not overloaded. Expect about 15 minutes.

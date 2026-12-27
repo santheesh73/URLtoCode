@@ -11,19 +11,19 @@ import { startFixtures } from './fixtures/server.js';
 export const temp = () => mkdtemp(path.join(tmpdir(), 'twinframe-'));
 
 /** Copies one fixture, then stops the fixture servers, so everything after this runs without the original. */
-export async function copyFixture(name) {
+export async function copyFixture(name, options = {}) {
   const site = await startFixtures();
   const out = await temp();
   try {
-    const { dir, zip, report } = await recreate(`${site.url}/${name}/`, { out });
+    const { dir, zip, report } = await recreate(`${site.url}/${name}${/\.html$|\?/.test(name) ? '' : '/'}`, { ...options, out });
     console.log(`\n${name}\n${scoreTable(report)}\n`);
     return { dir, zip, report, page: report.pages[0], clean: () => rm(out, { recursive: true, force: true }) };
   } finally { site.close(); }
 }
 
-export function assertTargets({ page, report }) {
+export function assertTargets({ page, report }, targets = [['mirror', 99.9, 100], ['rebuild', 99.5, 95]]) {
   assert.equal(report.problem, null);
-  for (const [build, pixels, motion] of [['mirror', 99.9, 100], ['rebuild', 99.5, 95]]) {
+  for (const [build, pixels, motion] of targets) {
     for (const size of ['desktop', 'tablet', 'mobile']) {
       const score = page.scores[build][size];
       const why = `${build} ${size}: ${JSON.stringify(score)}\n${JSON.stringify(page.mismatches[build][size].list, null, 1)}`;
@@ -36,10 +36,10 @@ export function assertTargets({ page, report }) {
 }
 
 /** Opens a copy with the original gone. Records every request that leaves the copy's own server. */
-export async function openCopy(folder, pathname, viewport = { width: 1440, height: 900 }) {
+export async function openCopy(folder, pathname, viewport = { width: 1440, height: 900 }, mobile = false) {
   const server = await serve(folder);
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, isMobile: mobile });
   const page = await context.newPage();
   const foreign = [];
   const own = [];

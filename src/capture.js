@@ -8,6 +8,7 @@ const MAX_FILES = 600;
 
 /** Saves everything the browser downloads. `drain()` waits until all bodies are read. */
 function recordAssets(context, store) {
+  const documents = new Map();
   const pending = new Set();
   const track = (promise) => { const p = promise.catch(() => {}).finally(() => pending.delete(p)); pending.add(p); };
   context.on('response', (response) => {
@@ -26,16 +27,16 @@ function recordAssets(context, store) {
       track(response.body().then((body) => {
         if (body.length > MAX_BYTES) return;
         store.add(url, body, type);
-        if (request.resourceType() === 'document') store.get(url).document = true;
+        if (request.resourceType() === 'document') { store.get(url).document = true; documents.set(stripHash(url), { body, contentType: type }); }
       }));
     } else if (request.method() === 'POST' && status >= 200 && status < 300 && /^(fetch|xhr)$/.test(request.resourceType())) {
       track(response.body().then((body) => { if (body.length <= MAX_BYTES) store.addPost(url, request.postData(), body, type, status); }));
     }
   });
-  return { drain: async () => { while (pending.size) await Promise.all([...pending]); } };
+  return { documents, drain: async () => { while (pending.size) await Promise.all([...pending]); } };
 }
 
-async function snapshotFrames(page, warnings) {
+async function snapshotFrames(page, warnings, motion) {
   const script = inject('snapshot');
   const outer = await page.$$('iframe');
   for (const [i, handle] of outer.entries()) await handle.evaluate((el, n) => el.setAttribute('data-frame', n), i);
@@ -44,7 +45,12 @@ async function snapshotFrames(page, warnings) {
   for (const handle of outer) {
     const frame = await handle.contentFrame().catch(() => null);
     const taken = frame && await Promise.race([frame.evaluate(script).catch(() => null), new Promise((r) => { setTimeout(r, 5000, null); })]);
-    frames.push(taken ? { ...taken, url: frame.url() } : null);
+    let recording = null;
+    if (taken && motion) {
+      recording = await frame.evaluate(() => window.__twinframe.log()).catch(() => null);
+      if (recording) Object.assign(recording, { toggles: [], els: await frame.evaluate((names) => window.__twinframe.describe(names), motion.properties(recording)) });
+    }
+    frames.push(taken ? { ...taken, url: frame.url(), recording } : null);
     if (!taken) warnings.push('An iframe could not be read and is empty in the rebuild.');
   }
   warnings.push(...main.warnings);
@@ -66,6 +72,49 @@ async function hover(page, tf) {
   }
 }
 
+/** Presses menus, tabs, sliders and the like, and notes what each press changes. */
+async function press(context, page, tf, busy, touch) {
+  // Only looking is allowed: nothing is sent and no other page is opened.
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    return request.method() === 'GET' && !(request.isNavigationRequest() && request.frame() === page.mainFrame()) ? route.fallback() : route.abort();
+  });
+  context.on('page', (popup) => popup.close().catch(() => {}));
+  const address = () => page.url().split('#')[0];
+  const home = address();
+  await tf('clickStart', busy);
+  const presses = [];
+  const now = {};
+  const queue = await tf('clickTargets');
+  const deadline = Date.now() + 60000;
+  const dead = []; // buttons that did nothing, such as the tab that is already open
+  while ((queue.length || dead.length) && presses.length < 80 && Date.now() < deadline) {
+    if (!queue.length) queue.push(...dead.splice(0).map((t) => ({ ...t, again: true })));
+    const target = queue.shift();
+    const { path, label } = target;
+    const seen = new Set([JSON.stringify(now)]);
+    for (let i = 0; i < 12; i++) {
+      const spot = await tf('clickAim', path);
+      if (!spot) break;
+      const step = presses.length + 1;
+      if (!touch) await page.mouse.move(spot.x, spot.y);
+      await tf('clickBefore', step);
+      await (touch ? page.touchscreen.tap(spot.x, spot.y) : page.mouse.click(spot.x, spot.y));
+      const { change } = await tf('clickAfter');
+      if (address() !== home) return presses;
+      if (!Object.keys(change).length) { if (!i && !target.again) dead.push(target); break; }
+      presses.push({ step, target: path, label, change });
+      for (const [key, [was, is]] of Object.entries(change)) { if (!(key in now)) for (const s of [...seen]) { seen.delete(s); seen.add(JSON.stringify({ ...JSON.parse(s), [key]: was })); } now[key] = is; }
+      const state = JSON.stringify(now);
+      if (seen.has(state)) break;
+      seen.add(state);
+    }
+    // What a press revealed, such as the entries of a menu, comes first, because it may disappear again.
+    for (const t of (await tf('clickTargets')).reverse()) if (!queue.some((q) => q.path === t.path)) queue.unshift(t);
+  }
+  return presses;
+}
+
 /** Loads the page at one size, records its motion if asked, and returns the finished DOM. */
 async function visit(browser, viewport, url, store, { analyse, motion, options, log }) {
   const context = await newContext(browser, viewport, options);
@@ -79,9 +128,12 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
     const finalUrl = page.url();
     const tf = (name, ...args) => page.evaluate(([n, a]) => window.__twinframe[n](...a), [name, args]);
 
+    const inner = (name) => Promise.all(page.frames().slice(1).map((f) => Promise.race([f.evaluate((n) => window.__twinframe[n](), name).catch(() => {}), new Promise((r) => { setTimeout(r, 40000); })])));
     log(`${viewport}: recording page load`);
-    await tf('load');
-    await tf('idle');
+    await Promise.all([tf('load'), inner('load')]);
+    await Promise.all([tf('idle'), inner('idle')]);
+    await inner('pause');
+    if (motion && analyse.unfinished(await tf('log'))) await tf('extend', 14000);
     log(`${viewport}: scrolling`);
     await tf('down');
     await tf('up');
@@ -106,21 +158,31 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       await tf('rest');
     }
     if (page.url() !== finalUrl && new URL(page.url()).origin !== new URL(finalUrl).origin) throw new UserError('The page navigated away while it was being recorded.');
-    const snapshot = await snapshotFrames(page, warnings);
+    const snapshot = await snapshotFrames(page, warnings, motion && analyse);
     await assets.drain();
 
     if (recording) {
       const probes = analyse.probes(recording);
+      const second = await context.newPage();
+      second.on('dialog', (d) => d.dismiss().catch(() => {}));
+      await open(second, url, options.timeout);
+      const again = (name, ...args) => second.evaluate(([n, a]) => window.__twinframe[n](...a), [name, args]);
+      await again('load');
       if (probes.length) {
         log(`${viewport}: locating scroll triggers`);
-        const second = await context.newPage();
-        await open(second, url, options.timeout);
-        await second.evaluate(() => window.__twinframe.load());
-        recording.triggers = await second.evaluate((list) => window.__twinframe.creep(list), probes);
-        await assets.drain();
+        recording.triggers = await again('creep', probes);
       }
+      log(`${viewport}: trying buttons and menus`);
+      const presses = await press(context, second, again, analyse.busy(recording), viewport === 'mobile');
+      if (presses.length) {
+        const clicked = await again('log');
+        clicked.toggles = [];
+        clicked.els = await again('describe', analyse.properties(clicked));
+        recording.clicks = { presses, recording: clicked };
+      }
+      await assets.drain();
     }
-    return { finalUrl, snapshot, recording, warnings };
+    return { finalUrl, snapshot, recording, warnings, document: assets.documents.get(stripHash(finalUrl)) };
   } finally {
     await context.close();
   }

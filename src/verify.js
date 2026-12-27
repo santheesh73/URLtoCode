@@ -20,25 +20,65 @@ function limiter(max) {
 }
 
 /** Loads a page, runs the scroll script and takes a full-page picture. */
-async function observe(browser, viewport, url, { script, sample, options, only }) {
+async function observe(browser, viewport, url, { script, targets, sample, options, only }) {
   const context = await newContext(browser, viewport, { ...options, bypassCSP: !only });
   const foreign = new Set();
   try {
     if (only) {
       await context.route((u) => u.origin !== only && /^(https?|wss?):$/.test(u.protocol), (route) => { foreign.add(new URL(route.request().url()).host); return route.abort(); });
     }
-    if (sample) await context.addInitScript(`${inject('sampler')};window === window.top && window.__sampler.start();`);
+    if (sample) await context.addInitScript(`${inject('sampler')};window.__sampler.start();`);
     else await context.addInitScript(inject('sampler'));
     const page = await context.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     await open(page, url, options.timeout);
     const positions = script ?? await page.evaluate(() => window.__sampler.positions());
-    const motion = await page.evaluate((p) => window.__sampler.run(p), positions);
-    const image = await screenshot(page);
-    const height = await page.evaluate(() => document.documentElement.scrollHeight);
-    return { positions, motion, image, height, foreign: [...foreign] };
+    await page.evaluate((p) => window.__sampler.run(p), positions);
+    await page.evaluate(() => window.__sampler.pause());
+    const frames = [];
+    if (sample) {
+      for (const handle of await page.$$('iframe')) {
+        const frame = await handle.contentFrame().catch(() => null);
+        frames.push(await Promise.race([frame?.evaluate(() => window.__sampler.result()).catch(() => null) ?? null, new Promise((r) => { setTimeout(r, 5000, null); })]));
+      }
+    }
+    const image = await screenshot(page, () => window.__sampler.box());
+    const height = await page.evaluate(() => (window.__sampler.box() ?? document.documentElement).scrollHeight);
+    const chosen = targets ?? (sample ? await page.evaluate(() => window.__sampler.targets()) : null);
+    if (sample) await interact(context, page, viewport, chosen);
+    const motion = await page.evaluate(() => window.__sampler.result());
+    return { positions, targets: chosen, motion: { ...motion, frames }, image, height, foreign: [...foreign] };
   } finally {
     await context.close();
+  }
+}
+
+/** Points at things and presses buttons, the same ones on the original and on the copies. */
+async function interact(context, page, viewport, { hover, click }) {
+  const ask = (name, value) => page.evaluate(([n, v]) => window.__sampler[n](v), [name, value]);
+  // On the live site a press may look at things but must not send anything or leave the page.
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    return request.method() === 'GET' && !(request.isNavigationRequest() && request.frame() === page.mainFrame()) ? route.fallback() : route.abort();
+  });
+  context.on('page', (popup) => { if (popup !== page) popup.close().catch(() => {}); });
+  const mouse = async (name, act) => { await ask('begin'); await act(); await ask('settled', name); };
+  await ask('resume');
+  if (viewport === 'desktop') {
+    for (const { path: at, label } of hover) {
+      await page.mouse.move(1, 1);
+      const spot = await ask('aim', at);
+      if (!spot) { await ask('missed', `pointing at ${label}`); continue; }
+      await mouse(`pointing at ${label}`, () => page.mouse.move(spot.x, spot.y));
+      await mouse(`leaving ${label}`, () => page.mouse.move(1, 1));
+    }
+  }
+  for (const { path: at, label } of click) {
+    for (const name of [`pressing ${label}`, `pressing ${label} again`]) {
+      const spot = await ask('aim', at);
+      if (!spot) { await ask('missed', name); continue; }
+      await mouse(name, () => (viewport === 'mobile' ? page.touchscreen.tap(spot.x, spot.y) : page.mouse.click(spot.x, spot.y)));
+    }
   }
 }
 
@@ -80,10 +120,11 @@ function parse(prop, value) {
   if (prop === 'clipPath' && /^inset\((0(px|%)?\s*)+\)$/.test(value)) return numbers('none');
   return numbers(value);
 }
-const TOLERANCE = { opacity: () => 0.015, transform: (i) => (i >= 12 && i <= 14 ? 1 : 0.012), filter: () => 0.3, clipPath: () => 0.6, color: (i) => (i % 4 === 3 ? 0.015 : 2.5), backgroundColor: (i) => (i % 4 === 3 ? 0.015 : 2.5), position: () => 0 };
+const TOLERANCE = { opacity: () => 0.015, transform: (i) => (i >= 12 && i <= 14 ? 1 : 0.012), filter: () => 0.3, clipPath: () => 0.6, color: (i) => (i % 4 === 3 ? 0.015 : 2.5), backgroundColor: (i) => (i % 4 === 3 ? 0.015 : 2.5), position: () => 0, display: () => 0, visibility: () => 0, text: () => 0 };
 
 function sameValue(prop, a, b) {
   if (a === b) return true;
+  if (prop === 'text') return false;
   const [x, y] = [parse(prop, a), parse(prop, b)];
   if (!x || !y || x.text !== y.text || x.list.length !== y.list.length) return false;
   return x.list.every((v, i) => Math.abs(v - y.list[i]) <= TOLERANCE[prop](i));
@@ -124,6 +165,8 @@ function movements(prop, s, { from, to }) {
     while (first < last - 2 && still(rows[first + 1], rows[0])) first++;
     rows = rows.slice(first, last + 1);
     times = times.slice(first, last + 1);
+    // Only changes are logged. A value that waited, for example for a delay, stood until one frame before the next one.
+    times[0] = Math.max(times[0], times[1] - FRAME);
     const [start] = times;
     return { start, duration: times.at(-1) - start, times: times.map((t) => t - start), rows, range, from: s.v[all[0]], to: s.v[all.at(-1)] };
   }).filter(Boolean);
@@ -170,6 +213,19 @@ function loopFacts(prop, s) {
   return facts;
 }
 
+/** Values that stood still for a while, each with how long it usually did. Nothing is known about the time of the screenshot. */
+function stays(s, { marks, gap }) {
+  const all = new Map();
+  s.v.forEach((v, i) => {
+    const [from, to] = [s.t[i], s.t[i + 1]];
+    if (!i || to === undefined || to > marks.at(-1).to || to - from < 250 || (gap && from < (gap[1] ?? Infinity) + 100 && to > gap[0])) return;
+    all.set(v, [...(all.get(v) ?? []), to - from]);
+  });
+  // A value seen once may be a hiccup of the machine. What repeats is the show.
+  const seen = [...all].map(([v, list]) => ({ v, ms: list.sort((a, b) => a - b)[list.length >> 1], often: list.length > 1 }));
+  return { seen, sure: seen.some((x) => x.often) ? seen.filter((x) => x.often) : seen };
+}
+
 export function compareMotion(original, copy) {
   const mismatches = [];
   let passed = 0;
@@ -199,6 +255,15 @@ export function compareMotion(original, copy) {
         count('loop', ok, () => ({ ...base, where: 'loop', original: show(f, x.loop), copy: show(g, y.loop) }));
         continue;
       }
+      if (x.timed || y.timed) {
+        // A slideshow stands at another slide in every visit. What counts is that it shows the same things for as long.
+        const [f, g] = [stays(x, original), stays(y, copy)];
+        const covers = (p, q) => p.every(({ v, ms }) => q.some((w) => sameValue(prop, v, w.v) && Math.abs(ms - w.ms) <= Math.max(100, ms * 0.1)));
+        const ok = x.timed === y.timed && covers(f.sure, g.seen) && covers(g.sure, f.seen);
+        const show = ({ seen }, on) => (on ? seen.slice(0, 6).map(({ v, ms }) => `${v} for ${Math.round(ms)} ms`).join(', ') : 'does not change by itself');
+        count('loop', ok, () => ({ ...base, where: 'on a timer', original: show(f, x.timed), copy: show(g, y.timed) }));
+        continue;
+      }
       if (x.v.length < 2 && y.v.length < 2) {
         // Nothing moved. Agreement is not counted, because it would only inflate the score.
         if (!sameValue(prop, x.v[0], y.v[0])) count('rest', false, () => ({ ...base, where: 'whole run', original: x.v[0], copy: y.v[0] }));
@@ -225,6 +290,18 @@ export function compareMotion(original, copy) {
       });
     }
   }
+  original.marks.forEach((mark, i) => {
+    if (copy.marks[i] && Boolean(mark.missed) !== Boolean(copy.marks[i].missed)) count('rest', false, () => ({ element: mark.name, path: '', prop: 'reachable', where: mark.name, original: mark.missed ? 'no' : 'yes', copy: mark.missed ? 'yes' : 'no' }));
+  });
+  original.frames?.forEach((frame, i) => {
+    if (!frame) return;
+    if (!copy.frames?.[i]) { count('rest', false, () => ({ element: `iframe ${i + 1}`, path: '', prop: 'element', where: 'whole run', original: 'readable', copy: 'absent' })); return; }
+    const inner = compareMotion(frame, copy.frames[i]);
+    for (const kind of Object.keys(summary)) for (const k of [0, 1]) summary[kind][k] += inner.summary[kind][k];
+    passed += inner.passed;
+    total += inner.total;
+    mismatches.push(...inner.mismatches.map((m) => ({ ...m, element: `iframe ${i + 1}: ${m.element}` })));
+  });
   return { score: total ? passed / total : null, passed, total, summary, mismatches, sampled: original.sampled, elements: original.total };
 }
 
@@ -236,6 +313,7 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
   }
   try {
     const results = [];
+    const failures = [];
     const slot = limiter(Math.max(2, availableParallelism() + 1));
     for (const [index, page] of pages.entries()) {
       const shots = path.join(dir, 'shots', String(index));
@@ -247,7 +325,10 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
         const sample = viewport === 'desktop' || !options.fast;
         const common = { sample, options };
         log(`verifying ${viewport}: original`);
-        const original = await slot(() => observe(browser, viewport, page.finalUrl, common));
+        // A site may turn visitors away half-way. What was measured until then is kept.
+        const original = await slot(() => observe(browser, viewport, page.finalUrl, common)).catch((error) => { failures.push(`${viewport}: ${error.message.split('\n')[0]}`); return null; });
+        if (!original) return;
+        Object.assign(common, { script: original.positions, targets: original.targets });
         await writeFile(path.join(shots, `${viewport}-original.png`), original.image);
         const judge = async (name, seen) => {
           const { diff, ...pixels } = comparePixels(original.image, seen.image);
@@ -257,21 +338,23 @@ export async function verify({ browser, guard }, { store, pages, builds, dir, op
         };
         const jobs = builds.map((build) => slot(async () => {
           log(`verifying ${viewport}: ${build}`);
-          const seen = await observe(browser, viewport, address(build), { ...common, script: original.positions, only: servers[build].url });
+          const seen = await observe(browser, viewport, address(build), { ...common, only: servers[build].url });
           result[build][viewport] = await judge(build, seen);
           result.foreign[build] = [...new Set([...(result.foreign[build] ?? []), ...seen.foreign])];
         }));
         if (options.baseline) {
           jobs.push(slot(async () => {
             log(`verifying ${viewport}: original against itself`);
-            result.baseline[viewport] = await judge('baseline', await observe(browser, viewport, page.finalUrl, { ...common, script: original.positions }));
+            const again = await observe(browser, viewport, page.finalUrl, common).catch((error) => { failures.push(`${viewport}, original against itself: ${error.message.split('\n')[0]}`); return null; });
+            if (again) result.baseline[viewport] = await judge('baseline', again);
           }));
         }
         await Promise.all(jobs);
       }));
+      if (!Object.keys(result[builds[0]]).length) throw new Error(failures[0]);
       results.push(result);
     }
-    return results;
+    return { results, failures };
   } finally {
     await Promise.all(Object.values(servers).map((s) => s.close()));
   }

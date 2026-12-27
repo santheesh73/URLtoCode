@@ -24,7 +24,7 @@ function scores(page, problem) {
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Build'), sizes.map((s) => h('th', { scope: 'col' }, SIZES[s])))),
       h('tbody', {}, Object.entries(page.scores).map(([build, row]) => h('tr', { class: build === 'baseline' ? 'self' : null },
         h('th', { scope: 'row' }, BUILDS[build]),
-        sizes.map((s) => h('td', {}, `${show(row[s].pixels)} pixels`, h('small', {}, row[s].motion === null ? 'motion not measured' : `${show(row[s].motion)} motion`)))))))),
+        sizes.map((s) => h('td', {}, `${show(row[s]?.pixels)}${row[s] ? ' pixels' : ''}`, row[s] ? h('small', {}, row[s].motion === null ? 'motion not measured' : `${show(row[s].motion)} motion`) : null))))))),
     h('p', {}, page.scores.baseline
       ? 'Scores are rounded down. The first row compares two loads of the original. A copy cannot be measured more exactly than that.'
       : 'Scores are rounded down. The original was not compared with itself, so its own variation is unknown.'));
@@ -33,7 +33,8 @@ function scores(page, problem) {
 function comparison(page, base) {
   if (!page.scores) return null;
   const builds = Object.keys(page.scores).filter((b) => b !== 'baseline');
-  const state = { build: builds[0], size: 'desktop', view: 'slide' };
+  const sizes = Object.keys(SIZES).filter((s) => page.scores[builds[0]][s]);
+  const state = { build: builds[0], size: sizes[0], view: 'slide' };
   const under = h('img', { alt: 'Screenshot of the original page', draggable: 'false' });
   const over = h('img', { alt: '', draggable: 'false' });
   const holder = h('div', { class: 'over' }, over);
@@ -61,7 +62,7 @@ function comparison(page, base) {
   const set = (key) => (e) => { state[key] = e.target.value; update(); };
   update();
   return h('section', { class: 'block' }, h('h3', {}, 'Original and copy'),
-    h('div', { class: 'controls' }, select('Build', builds.map((b) => [b, BUILDS[b]]), set('build')), select('Screen', Object.entries(SIZES), set('size')), select('View', [['slide', 'Slider'], ['diff', 'Difference']], set('view'))),
+    h('div', { class: 'controls' }, select('Build', builds.map((b) => [b, BUILDS[b]]), set('build')), select('Screen', sizes.map((s) => [s, SIZES[s]]), set('size')), select('View', [['slide', 'Slider'], ['diff', 'Difference']], set('view'))),
     split, h('div', { class: 'stage', tabindex: '0', role: 'region', 'aria-label': 'Screenshots' }, sheet), note);
 }
 
@@ -124,10 +125,9 @@ function remarks(page) {
   const list = [...page.warnings, ...page.notes];
   for (const [size, c] of Object.entries(page.coverage ?? {})) {
     if (c.sampled < c.elements) list.push(`${size}: motion was checked on ${c.sampled} of ${c.elements} elements.`);
-    if (c.screenshotCut) list.push(`${size}: the page is taller than 15,000 px. Only that part was compared.`);
+    if (c.screenshotCut) list.push(`${size}: the page is taller than 45,000 px. Only that part was compared.`);
   }
   for (const [build, hosts] of Object.entries(page.otherHosts ?? {})) if (hosts.length) list.push(`${build}: tried to contact ${hosts.join(', ')}. The request was blocked.`);
-  if (page.scores) list.push('Hover effects are replayed but not scored.');
   return list.length ? h('section', { class: 'block' }, h('h3', {}, 'Notes'), h('ul', { class: 'plain' }, list.map((t) => h('li', {}, t)))) : null;
 }
 
@@ -139,7 +139,7 @@ export function renderReport(root, report, { base = '', actions = null } = {}) {
       h('header', { class: 'report-head' }, h('h2', {}, page.title || page.url), h('p', {}, h('a', { href: page.url, rel: 'noreferrer' }, page.url)),
         h('p', {}, `Copied ${new Date(report.created).toLocaleString()} in ${report.seconds} s. ${report.files} files.`), actions),
       report.pages.length > 1 ? h('div', { class: 'controls' }, (() => { const s = select('Page', report.pages.map((p, i) => [i, p.url]), (e) => draw(Number(e.target.value))); s.querySelector('select').value = index; return s; })()) : null,
-      scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), remarks(page),
+      page.scores && report.problem ? h('p', { class: 'mark' }, report.problem) : null, scores(page, report.problem), comparison(page, base), motion(page), mismatches(page), remarks(page),
     ].filter(Boolean));
   };
   draw(0);

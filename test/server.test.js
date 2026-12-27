@@ -83,6 +83,18 @@ test('a run goes from the form to a report and an isolated copy', async () => {
   } finally { await browser.close(); }
 });
 
+test('with a password, nothing but the health check answers without it', async () => {
+  const locked = await startServer({ ...configFrom({ TWINFRAME_PASSWORD: 'dovetail' }), port: 0, out });
+  try {
+    const at = `http://127.0.0.1:${locked.port}`;
+    const as = (password) => ({ headers: { authorization: `Basic ${Buffer.from(`me:${password}`).toString('base64')}` } });
+    assert.equal((await fetch(at)).status, 401);
+    assert.equal((await fetch(`${at}/api/runs`, as('mitre'))).status, 401);
+    assert.equal((await fetch(`${at}/api/runs`, as('dovetail'))).status, 200);
+    assert.equal((await fetch(`${at}/healthz`)).status, 200);
+  } finally { await locked.close(); }
+});
+
 test('jobs beyond the limit are refused', async () => {
   // One job runs, two wait, and the next is refused.
   const answers = [];

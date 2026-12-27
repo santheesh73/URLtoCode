@@ -34,6 +34,7 @@ export async function startFixtures() {
   const bundle = await build({
     entryPoints: [path.join(here, 'motion/app.jsx')], bundle: true, write: false, format: 'iife', minify: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'error',
   });
+  let visits = 0;
   const site = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/motion/app.js') return send(res, TYPES.js, bundle.outputFiles[0].text);
@@ -50,8 +51,13 @@ export async function startFixtures() {
     }
     if (url.pathname === '/redirect') return res.writeHead(302, { location: '/plain/' }).end();
     if (url.pathname === '/broken') return send(res, TYPES.html, '<title>Gone</title>', 404);
+    // Lets a few visitors in and then asks for proof of being human, as some hosts do.
+    if (url.pathname === '/tired/' && ++visits > Number(url.searchParams.get('after'))) return send(res, TYPES.html, '<title>Just a moment...</title>', 403);
+    if (url.pathname === '/tired/') return send(res, TYPES.html, '<!doctype html><title>Tired</title><meta name="viewport" content="width=device-width"><style>p{transition:color .3s}p:hover{color:red}</style><p style="height:1500px"><button>Hello</button>');
     if (url.pathname === '/challenge') return send(res, TYPES.html, '<title>Just a moment...</title>');
-    const file = path.join(here, url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname);
+    // This page answers phones with different HTML, as some sites do.
+    const phone = url.pathname === '/interact/' && /Mobile/.test(req.headers['user-agent']);
+    const file = path.join(here, phone ? '/interact/phone.html' : url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname);
     if (!file.startsWith(here)) return send(res, 'text/plain', 'no', 403);
     const text = await readFile(file, 'utf8').catch(() => null);
     if (text === null) return send(res, 'text/plain', 'missing', 404);
@@ -62,5 +68,5 @@ export async function startFixtures() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { url } = await startFixtures();
-  console.log(['gsap', 'plain', 'motion'].map((n) => `${url}/${n}/`).join('\n'));
+  console.log(['gsap', 'plain', 'motion', 'interact'].map((n) => `${url}/${n}/`).join('\n'));
 }

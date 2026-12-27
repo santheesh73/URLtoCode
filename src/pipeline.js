@@ -54,9 +54,7 @@ export async function recreate(input, options = {}, log = () => {}) {
       for (const link of crawlLinks(page)) if (!seen.has(link)) { seen.add(link); queue.push(link); }
     }
     store.assign(pages[0].origin);
-    for (const page of pages) {
-      for (const view of Object.values(page.views)) if (view.recording) view.motion = motion.analyse(view.recording);
-    }
+    for (const page of pages) motion.analyseViews(page.views);
 
     const name = `${new URL(pages[0].finalUrl).host}${new URL(pages[0].finalUrl).pathname}`.replace(/[^a-z0-9.-]+/gi, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'page';
     const dir = path.resolve(o.dir ?? path.join(o.out, name));
@@ -70,7 +68,9 @@ export async function recreate(input, options = {}, log = () => {}) {
     let problem = null;
     if (o.verify) {
       try {
-        checks = await verify(session, { store, pages, builds, dir, options: o, log });
+        const { results, failures } = await verify(session, { store, pages, builds, dir, options: o, log });
+        checks = results;
+        if (failures.length) problem = `Not everything could be checked. ${failures.join(' ')}`;
       } catch (error) {
         problem = `The copy was written but could not be checked, so it has no score. ${error.message.split('\n')[0]}`;
       }
