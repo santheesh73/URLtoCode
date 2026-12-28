@@ -9,6 +9,12 @@
     const plain = url.split('?')[0];
     if (!byPath.has(plain)) byPath.set(plain, file);
   }
+  // Some pages choose their file host by their own address, so a copy asks its own server for files of another host.
+  const elsewhere = new Map(); // path -> file, or null where several hosts have that path
+  for (const [plain, file] of byPath) {
+    const { origin: host, pathname } = new URL(plain);
+    if (host !== origin && pathname !== '/') elsewhere.set(pathname, elsewhere.has(pathname) ? null : file);
+  }
   const local = (file) => rootUrl + file.split('/').map(encodeURIComponent).join('/');
 
   // The address this URL had on the original site.
@@ -29,6 +35,8 @@
     if (url.origin === origin && /^\/(_ext|_twin)\//.test(url.pathname)) return text;
     const file = urls[url.href] || byPath.get(url.href.split('?')[0]);
     if (file) return local(file) + hash;
+    const moved = url.origin === origin && elsewhere.get(url.pathname);
+    if (moved) return local(moved) + hash;
     if (url.origin === origin) return here + url.pathname + url.search + hash;
     return local('_ext/' + url.host.replace(':', '_') + url.pathname) + hash;
   }

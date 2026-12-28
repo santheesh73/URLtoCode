@@ -69,6 +69,7 @@ export function decodeText(entry) {
 export class Store {
   entries = new Map();
   redirects = new Map();
+  unfinished = new Set(); // addresses whose whole file still has to be fetched
   posts = new Map();
   #paths = new Map();
   #taken = new Map();

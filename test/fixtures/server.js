@@ -57,6 +57,8 @@ export async function startFixtures() {
     // Lets a few visitors in and then asks for proof of being human, as some hosts do.
     if (url.pathname === '/tired/' && ++visits > Number(url.searchParams.get('after'))) return send(res, TYPES.html, '<title>Just a moment...</title>', 403);
     if (url.pathname === '/tired/') return send(res, TYPES.html, '<!doctype html><title>Tired</title><meta name="viewport" content="width=device-width"><style>p{transition:color .3s}p:hover{color:red}</style><p style="height:1500px"><button>Hello</button>');
+    if (url.pathname === '/leaves') return send(res, TYPES.html, "<title>Leaves</title><p>Wait</p><script>setTimeout(() => { location.href = '/unsupported'; }, 400)</script>");
+    if (url.pathname === '/unsupported') return send(res, TYPES.html, '<title>Not supported</title><p>Your browser is not supported</p>');
     if (url.pathname === '/challenge') return send(res, TYPES.html, '<title>Just a moment...</title>');
     // This page answers phones with different HTML, as some sites do.
     const phone = url.pathname === '/interact/' && /Mobile/.test(req.headers['user-agent']);

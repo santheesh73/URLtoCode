@@ -23,8 +23,10 @@ function recordAssets(context, store) {
     }
     if (Number(headers['content-length']) > MAX_BYTES) return;
     const type = headers['content-type'] || '';
+    // Film and sound come in pieces, or stop before the end, so the whole file is fetched afterwards.
+    if (request.method() === 'GET' && status === 206) store.unfinished.add(stripHash(url));
     if (request.method() === 'GET' && status === 200) {
-      track(response.body().then((body) => {
+      track(response.body().catch((error) => { store.unfinished.add(stripHash(url)); throw error; }).then((body) => {
         if (body.length > MAX_BYTES) return;
         store.add(url, body, type);
         if (request.resourceType() === 'document') { store.get(url).document = true; documents.set(stripHash(url), { body, contentType: type }); }
@@ -193,6 +195,12 @@ async function visit(browser, viewport, url, store, { analyse, motion, options, 
       await assets.drain();
     }
     return { finalUrl, snapshot, styles, recording, warnings, document: assets.documents.get(stripHash(finalUrl)) };
+  } catch (error) {
+    // A script that leaves the page takes the recording with it.
+    if (!/Execution context was destroyed/.test(error.message)) throw error;
+    await new Promise((r) => { setTimeout(r, 1500); });
+    const pages = context.pages().map((p) => p.url()).filter((u) => /^https?:/.test(u) && stripHash(u) !== stripHash(url));
+    throw new UserError(`The page left itself while it was being recorded${pages.length ? ` and went to ${pages[0]}` : ''}, so there is nothing to copy. Some sites do this when a browser lacks something they need, such as a graphics card.`);
   } finally {
     await context.close();
   }
@@ -263,6 +271,7 @@ async function fillGaps(browser, store, roots, options) {
   try {
     for (const entry of [...store.entries.values()]) scan(entry);
     for (const { html, base } of roots) scanHtml(html, base);
+    for (const url of store.unfinished) want(url, roots[0].base);
     let fetched = 0;
     const worker = async () => {
       while (queue.length && fetched < MAX_FILES) {

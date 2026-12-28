@@ -231,6 +231,8 @@ What no copy can do:
 - **Logins, live data, random content and video ads** do not copy well, or at all. The copy shows what the page showed while it was recorded.
 - **Bot protection** is respected. If a check appears while the page is copied, TwinFrame stops. If it appears during the comparison, the copy and all scores measured until then are kept, and the report says what is missing.
 
+- **Pages that need a graphics card** may refuse a machine without one. TwinFrame then stops and says where the page went. Heavy WebGL pages that do run there are so slow that recording can end while the page is still loading. The rebuild then keeps the loading screen, and scores are low even for the original against itself.
+
 What the rebuild does not have, and the mirror does:
 
 - **Script behaviour that was not seen.** TwinFrame presses menus, tabs, filters, sliders and dialogs, up to 80 presses in 60 seconds, and replays what they did. Search boxes, drag and drop, keyboard shortcuts and games are not replayed. Buttons whose words suggest a real action, such as "buy", "send" or "sign in", are never pressed, and neither is anything inside a form.

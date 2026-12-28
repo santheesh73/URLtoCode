@@ -118,3 +118,9 @@ The built React projects, each next to a rebuild made from the same recording:
 **One unexplained number:** the interact rebuild had 94.73 on mobile motion in that one comparison, below the target of 95, while the React project from the same recording had 100. The phone page has few checks, so a single one weighs about 5 points. It did not come back in 10 more comparisons, over 4 new recordings, and the cause is not known. The test did not print the mismatch and did not fail, because it only compared the two copies. It now also asks the rebuild for 99.5 and 95, and prints what differs.
 
 **Changed on the way:** while wide content makes a phone zoom out, `innerHeight` is larger than the screen. Reveal lines of scripts that measure by the true screen were stored as odd fractions, such as 65% for a line at 75%, and could start late. They are now stored against the true screen. The verifier was not changed.
+
+## After the first live sites
+
+Full run in a clean clone: 94 of 96 tests passed. Pixel and motion targets were met on every fixture, but two tests of exported motion on the motion fixture failed.
+
+**Known intermittent fault, not fixed:** on that fixture a hover spring is sometimes recorded wrongly (`pots-div-N-hover`), and a short GSAP export is sometimes 5.7 to 7.2% off its curve where 6% is allowed. The rebuild then has 97.36 to 98.68 on desktop motion instead of 100. Alternating runs of the same test file on the same machine: the commit before these changes failed 2 of 5, this one 2 of 5, and one more run of this one passed with 98.68. The changes are therefore not the cause.

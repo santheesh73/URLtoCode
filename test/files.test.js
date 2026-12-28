@@ -6,7 +6,9 @@ import { test } from 'node:test';
 import { buildMirror } from '../src/build.js';
 import { cssRefs, parseSrcset, rewriteCss, rewriteModule } from '../src/rewrite.js';
 import { percent } from '../src/report.js';
+import { recreate } from '../src/pipeline.js';
 import { Store, insideRoot, localPath } from '../src/store.js';
+import { openCopy, temp } from './helpers.js';
 
 const SITE = 'https://a.test';
 
@@ -50,6 +52,42 @@ test('scores are rounded down', () => {
   assert.equal(percent(1), 100);
   assert.equal(percent(0.57), 57);
   assert.equal(percent(null), null);
+});
+
+test('the mirror finds files of a host that the page only uses at its own address', async () => {
+  const { createServer } = await import('node:http');
+  const start = async (answer) => { const s = createServer(answer).listen(0, '127.0.0.1'); await new Promise((r) => { s.once('listening', r); }); return s; };
+  const cdn = await start((q, r) => {
+    r.setHeader('access-control-allow-origin', '*');
+    if (q.url === '/hum.wav') {
+      const wav = Buffer.alloc(4044);
+      wav.write('RIFF', 0); wav.writeUInt32LE(4036, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(4000, 40);
+      r.setHeader('content-type', 'audio/wav');
+      r.setHeader('accept-ranges', 'bytes');
+      if (q.headers.range) { r.statusCode = 206; r.setHeader('content-range', 'bytes 0-4043/4044'); }
+      return r.end(wav);
+    } r.setHeader('content-type', 'application/json'); return r.end('{"word":"from the other host"}');
+  });
+  const site = await start((q, r) => {
+    if (q.url !== '/') { r.statusCode = 404; return r.end(); }
+    r.setHeader('content-type', 'text/html');
+    return r.end(`<!doctype html><title>Hosts</title><p>waiting</p><script>
+      const host = location.port === '${site.address().port}' ? 'http://127.0.0.1:${cdn.address().port}' : '';
+      fetch(host + '/data/word.json').then((r) => r.json()).then((d) => { document.querySelector('p').textContent = d.word; });
+      const hum = document.createElement('audio'); hum.oncanplay = () => { document.title = 'plays'; }; hum.src = host + '/hum.wav'; document.body.append(hum);</script>`);
+  });
+  const dir = await temp();
+  try {
+    await recreate(`http://127.0.0.1:${site.address().port}/`, { mode: 'mirror', verify: false, fast: true, dir });
+    site.close(); cdn.close();
+    const c = await openCopy(path.join(dir, 'mirror'), '/');
+    try {
+      assert.equal(await c.page.textContent('p'), 'from the other host');
+      await c.page.waitForFunction(() => document.title === 'plays', null, { timeout: 5000 });
+      assert.equal(c.foreign.length, 0);
+    } finally { await c.close(); }
+  } finally { site.close(); cdn.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('the mirror keeps the desktop page whichever screen was answered first', async () => {

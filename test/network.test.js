@@ -71,6 +71,7 @@ test('the guard refuses tunnels to private addresses', async () => {
 
 test('pages that cannot be copied fail with a reason', async () => {
   await assert.rejects(recreate(`${site.url}/broken`, { out }), /HTTP 404/);
+  await assert.rejects(recreate(`${site.url}/leaves`, { out }), /left itself.*\/unsupported/);
   await assert.rejects(recreate(`${site.url}/challenge`, { out }), /does not bypass bot protection/);
   await assert.rejects(recreate('http://127.0.0.1:1/', { out }), /Could not open the page/);
 });
