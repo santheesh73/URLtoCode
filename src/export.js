@@ -256,8 +256,8 @@ function gsapOf(a, others) {
   const multi = a.keyframes.length > 2 || a.keyframes.some((f) => names(f).length !== a.properties.length);
   const lines = [];
   const all = quote(target.selector);
-  // GSAP would show the finished state for one frame before a delayed start.
-  const lazy = t.on === 'load' && a.delay ? false : undefined;
+  // GSAP would show the finished state for one frame before the start.
+  const lazy = t.on === 'load' ? false : undefined;
   const timeline = (el, vars, indent = '') => {
     const out = [`${indent}gsap.timeline(${Object.values(vars).some((v) => v !== undefined) ? js(vars) : ''})`];
     for (const frames of segments(a)) {
@@ -572,7 +572,9 @@ const joined = (parts) => new Set(parts.flatMap((p) => [...p.needs]));
 function gsapFile(parts) {
   const needs = joined(parts);
   const head = ["import gsap from 'gsap';", ...(needs.has('ScrollTrigger') ? ["import { ScrollTrigger } from 'gsap/ScrollTrigger';", '', 'gsap.registerPlugin(ScrollTrigger);'] : [])];
-  return `${[head.join('\n'), ...helpers(needs), ...parts.map((p) => p.js)].join('\n\n')}\n`;
+  // GSAP measures the triggers again when the page loads, but not for code that runs later than that.
+  const measure = parts.length > 1 && needs.has('ScrollTrigger') ? ['// The animations above can move each other.\nScrollTrigger.refresh();'] : [];
+  return `${[head.join('\n'), ...helpers(needs), ...parts.map((p) => p.js), ...measure].join('\n\n')}\n`;
 }
 function motionFile(parts) {
   const needs = joined(parts);

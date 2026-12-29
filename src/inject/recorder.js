@@ -312,9 +312,12 @@
   };
   async function quiet(wait, cap, withStructure = false) {
     const start = clock();
+    let moving = start;
     while (clock() - start < cap) {
-      const since = Math.max(latest(ignored), withStructure ? structure : 0, start);
-      if (clock() - since >= wait && !running()) return true;
+      // The wait counts from the end of an animation, because its library may still have to store the result.
+      if (running()) moving = clock();
+      const since = Math.max(latest(ignored), withStructure ? structure : 0, moving);
+      if (clock() - since >= wait) return true;
       await sleep(25);
     }
     return false;

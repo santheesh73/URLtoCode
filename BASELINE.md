@@ -124,3 +124,12 @@ The built React projects, each next to a rebuild made from the same recording:
 Full run in a clean clone: 94 of 96 tests passed. Pixel and motion targets were met on every fixture, but two tests of exported motion on the motion fixture failed.
 
 **Known intermittent fault, not fixed:** on that fixture a hover spring is sometimes recorded wrongly (`pots-div-N-hover`), and a short GSAP export is sometimes 5.7 to 7.2% off its curve where 6% is allowed. The rebuild then has 97.36 to 98.68 on desktop motion instead of 100. Alternating runs of the same test file on the same machine: the commit before these changes failed 2 of 5, this one 2 of 5, and one more run of this one passed with 98.68. The changes are therefore not the cause.
+
+**Fixed since:** the fault above had two causes.
+
+- The recorder moved the mouse away the instant an animation stopped, before the library had stored its result. The way back then started as an interrupted movement (650 ms instead of 500). The recorder now waits from the end of the animation. 24 of 24 recordings were right afterwards.
+- The export check started the GSAP code while its blank page was still loading, where frames bunch up. The code now starts once the page has settled. The limits (6%, 50 ms) are unchanged, and a finished state that flashes up before a load animation now fails.
+
+That stricter check covers a real fault, now fixed: exported GSAP load animations without a delay showed the finished state for one frame. Exported GSAP files also place their scroll triggers correctly when they run after the page has loaded.
+
+Full run in a clean clone: 97 of 97 tests passed. The motion test file also passed 6 of 6 repeats, just before the scroll trigger change.

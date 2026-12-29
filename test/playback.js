@@ -18,7 +18,7 @@ function watcher() {
     const log = [];
     const tick = () => {
       const row = selectors.map((s) => { const el = document.querySelector(s); if (!el) return null; const style = getComputedStyle(el); return props.map((p) => style.getPropertyValue(p.replace('@', ''))); });
-      if (!row.includes(null) && !(window.__blank && document.readyState === 'loading')) log.push([document.timeline.currentTime, row]);
+      if (!row.includes(null) && !window.__blank) log.push([document.timeline.currentTime, row]);
       raf(tick);
     };
     raf(tick);
@@ -42,7 +42,7 @@ async function play(page, a, elements) {
   const watch = () => page.evaluate(([s, p]) => window.__watch(s, p), [elements, props]);
   const logs = {};
   const take = async (name) => { logs[name] = await page.evaluate(() => window.__log.splice(0)); };
-  if (a.type === 'load') { await wait(total(a) + 500); await take('forth'); return logs; }
+  if (a.type === 'load') { await wait(total(a) + 800); await take('forth'); return logs; }
   if (a.type === 'loop') { await wait(400); await watch(); await wait(Math.min(a.duration * (a.alternate ? 2 : 1) * 1.15, 10000)); await take('loop'); return logs; }
   await wait(700);
   if (a.type === 'scroll') {
@@ -157,6 +157,8 @@ function compare(original, copy, a) {
         const [x, y] = [movement(original[part], e, p), movement(copy[part], e, p)];
         if (!x) return;
         if (!y) { note(1); return; }
+        const jumps = (m) => m.live.some((c) => Math.abs(m.rows[1][c] - m.rows[0][c]) > m.range[c] / 2);
+        if (a.type === 'load' && jumps(y) && !jumps(x)) note(1); // the finished state flashes up before the start
         const [dx, dy] = [x.times.at(-1), y.times.at(-1)];
         if (x.late && a.type === 'load') {
           // The original was busy loading and never painted its first frames. What it did paint is compared.
@@ -169,6 +171,8 @@ function compare(original, copy, a) {
   return worst;
 }
 
+// Code runs once the page has settled: while a page loads, frames bunch up and scripts that read the clock seem to stutter.
+const settled = (code) => `<script>addEventListener('load', () => setTimeout(() => {${code.replace(/<\/script/g, '<\\/script')}\n}, 200))</script>`;
 const bundle = async (code, loader) => (await build({ stdin: { contents: code, loader, resolveDir: root }, bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'error' })).outputFiles[0].text;
 
 /** The page of the rebuild without styles, scripts and text: only the elements that selectors talk about. */
@@ -201,7 +205,7 @@ export async function checkExports({ animations, skeleton, url, files }) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.addInitScript(watcher);
-    // Before the script has run, the blank page shows the elements as they are.
+    // Until the exported code runs, the blank page shows the elements as they are.
     if (html) await page.addInitScript(() => { window.__blank = true; });
     if (before) await page.addInitScript(([s, p]) => window.__watch(s, p), before);
     if (html) await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: html }));
@@ -213,7 +217,7 @@ export async function checkExports({ animations, skeleton, url, files }) {
   try {
     const one = async (a) => {
       const { each } = a.target;
-      const live = await open(url ?? 'http://blank.test/', url ? null : `${PLAIN}<body>${skeleton}<style>${a.code.css.code}</style>`, a.type === 'load' && [each, a.properties]);
+      const live = await open(url ?? 'http://blank.test/', url ? null : `${PLAIN}<body>${skeleton}<script>window.__blank = false</script><style>${a.code.css.code}</style>`, a.type === 'load' && [each, a.properties]);
       const height = await max(live.page);
       const original = await play(live.page, a, each);
       for (const [part, log] of Object.entries(original)) assert.ok(log.length > 1, `the original of ${a.id} painted nothing (${part})`);
@@ -233,13 +237,13 @@ export async function checkExports({ animations, skeleton, url, files }) {
 const old = ${JSON.stringify(each)}.map((s) => document.querySelector(s));
 const parents = old.map((el) => el.parentNode);
 function Place() {
-  useMove(() => { old.forEach((el, i) => { const n = document.querySelector('[data-new="' + i + '"]'); n.removeAttribute('data-new'); el.replaceWith(n); }); }, []);
+  useMove(() => { old.forEach((el, i) => { const n = document.querySelector('[data-new="' + i + '"]'); n.removeAttribute('data-new'); el.replaceWith(n); }); window.__blank = false; }, []);
   return parents.map((parent, index) => createPortal(<${title} id={old[index].id || undefined} data-new={index} ${each.length > 1 ? 'index={index}' : ''} />, parent, index));
 }
 createRoot(document.createElement('div')).render(<Place />);`, 'jsx');
-          html = `${PLAIN}${fixed}<body>${skeleton}<script>${script.replace(/<\/script/g, '<\\/script')}</script>`;
-        } else if (format === 'gsap') html = `${PLAIN}${fixed}<body>${skeleton}<script>${(await bundle(code, 'js')).replace(/<\/script/g, '<\\/script')}</script>`;
-        else html = `${PLAIN}${fixed}<body>${skeleton}${code.startsWith('<style>') ? code : `<style>${code}</style>`}`;
+          html = `${PLAIN}${fixed}<body>${skeleton}${settled(script)}`;
+        } else if (format === 'gsap') html = `${PLAIN}${fixed}<body>${skeleton}${settled(`window.__blank = false;${await bundle(code, 'js')}`)}`;
+        else html = `${PLAIN}${fixed}<body>${skeleton}<script>window.__blank = false</script>${code.startsWith('<style>') ? code : `<style>${code}</style>`}`;
         const blank = await open('http://blank.test/', html, a.type === 'load' && [each, a.properties]);
         const played = await play(blank.page, a, each);
         await blank.close();
